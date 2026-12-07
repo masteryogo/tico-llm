@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+*.key
+
+# Local models, binaries and SQLite runtime data
+*.gguf
+*.bin
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+.pocketllm/
+models/
+bin/
+
+# Desktop (Tauri v2 + React)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

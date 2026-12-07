@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Tico — mascote do PocketLLM</title>
+<style>
+  :root {
+    --brand:   #22D3EE;   /* cyan: cor de acento da TUI do PocketLLM */
+    --local:   #4ADE80;   /* verde: motor local pronto                */
+    --accent:  #E2E8F0;
+    --bg-core: #0B1220;
+    --bg-edge: #04070D;
+  }
+  html, body { margin: 0; background: var(--bg-edge); font-family: monospace; overflow: hidden; }
+  .stage {
+    position: relative;
+    width: 600px;
+    height: 600px;
+    background: radial-gradient(circle at 50% 42%, var(--bg-core) 0%, var(--bg-edge) 72%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  #mascot {
+    font-size: 64px;
+    line-height: 0.86;   /* junta as linhas: o meio-bloco funde no corpo */
+    white-space: pre;
+    color: var(--brand);
+    text-align: center;
+    user-select: none;
+    text-shadow: 0 0 30px rgba(34, 211, 238, 0.45);
+    transition: transform 0.18s ease, color 0.18s ease, text-shadow 0.18s ease;
+  }
+  #mascot.local {
+    color: var(--local);
+    text-shadow: 0 0 34px rgba(74, 222, 128, 0.5);
+  }
+  #label {
+    margin-top: 46px;
+    color: var(--accent);
+    font-size: 20px;
+    letter-spacing: 7px;
+    text-transform: uppercase;
+  }
+  #tagline {
+    margin-top: 12px;
+    color: #64748B;
+    font-size: 15px;
+    letter-spacing: 2px;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div id="mascot"></div>
+  <div id="label">pocketllm</div>
+  <div id="tagline">IA local primeiro</div>
+</div>
+<script>
+// ---- IDENTIDADE ----------------------------------------------------------
+// Nome:        Tico
+// Alma:        um nucleo de IA do tamanho de um tico — pensa no seu proprio PC
+//              e so chama a nuvem quando realmente precisa.
+// Silhueta:    seixo (pedrinha de bolso) — corpo largo de 5 colunas com os quatro
+//              cantos chanfrados. Sem meio-bloco lateral (colapsa em fonte grande)
+//              e mais achatado que um orbe: tem a propria leitura.
+// Paleta:      cyan #22D3EE (acento da TUI) + verde #4ADE80 (motor local pronto)
+
+// ---- POSES: a silhueta nunca muda; muda so o miolo da linha do meio -------
+const TOP = " ▄▄▄ ";
+const BOT = " ▀▀▀ ";
+const poses = {
+  default:      { mid: "██ ██", local: false },  // olho central, em repouso
+  blink:        { mid: "█████", local: false },  // piscada
+  "look-left":  { mid: "█ ███", local: false },  // olhando para o lado
+  "look-right": { mid: "███ █", local: false },  // olhando para o outro lado
+  thinking:     { mid: "██▄██", local: false },  // olho semicerrado: roteando
+  excited:      { mid: "█   █", local: true  },  // olho arregalado: modelo local pronto
+};
+
+const el = document.getElementById("mascot");
+function render(poseName, bob) {
+  const p = poses[poseName];
+  el.textContent = TOP + "\n" + p.mid + "\n" + BOT;
+  el.classList.toggle("local", !!p.local);
+  el.style.transform = `translateY(${bob}px)`;
+}
+
+// ---- SEQUENCIA: soma dos ms = --duration (loop sem salto) ----------------
+const sequence = [
+  { pose: "default",     bob: 0,   ms: 820 },
+  { pose: "blink",       bob: 0,   ms: 120 },
+  { pose: "default",     bob: 0,   ms: 420 },
+  { pose: "thinking",    bob: 0,   ms: 300 },
+  { pose: "look-left",   bob: -2,  ms: 420 },
+  { pose: "thinking",    bob: 0,   ms: 300 },
+  { pose: "look-right",  bob: -2,  ms: 420 },
+  { pose: "default",     bob: 0,   ms: 360 },
+  { pose: "blink",       bob: 0,   ms: 120 },
+  { pose: "excited",     bob: -10, ms: 340 },
+  { pose: "excited",     bob: -14, ms: 340 },
+  { pose: "default",     bob: 0,   ms: 640 },
+];   // total = 4600ms  ->  --duration 4600
+
+let step = 0;
+function animate() {
+  const s = sequence[step % sequence.length];
+  render(s.pose, s.bob);
+  step++;
+  setTimeout(animate, s.ms);
+}
+animate();
+</script>
+</body>
+</html>

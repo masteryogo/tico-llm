@@ -1,0 +1,132 @@
+name: Release
+
+# Tagging v* is the only trigger: the tag is the release decision, and it is
+# what both the PyPI upload and the GitHub Release attach to.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --all-extras
+
+      - name: Test
+        run: uv run pytest -q
+        env:
+          TICO_LANG: en
+
+      # A tag that disagrees with the manifests would ship a version nobody can
+      # reproduce, so refuse before anything is published.
+      - name: Tag must match pyproject
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          project="$(uv run python -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')"
+          if [ "$tag" != "$project" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject version $project"
+            exit 1
+          fi
+
+      - name: All manifests agree
+        run: uv run python scripts/check_version_sync.py
+
+  pypi:
+    name: Publish to PyPI
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      # Trusted Publishing: PyPI verifies this short-lived OIDC token instead of
+      # a stored API token, so there is no long-lived secret to leak or rotate.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Validate package metadata
+        run: uvx twine check dist/*
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  desktop:
+    name: Desktop installer (${{ matrix.os }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            args: ""
+          - os: macos-latest
+            # One universal binary instead of two downloads for Intel and Apple
+            # silicon, which users cannot reliably tell apart.
+            args: "--target universal-apple-darwin"
+          - os: windows-latest
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebKit dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf build-essential curl wget file libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: desktop
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: Tico ${{ github.ref_name }}
+          releaseBody: |
+            Install the CLI first — the desktop app is a shell around the
+            daemon and does not bundle Python:
+
+                pipx install tico-llm   # or: uv tool install tico-llm
+                tico setup
+
+            Then open the app, or run `tico chat` in a terminal.
+
+            These installers are **not code-signed**. Windows SmartScreen will
+            warn you ("More info" → "Run anyway") and macOS Gatekeeper will
+            refuse the first launch (right-click → Open, or
+            `xattr -dr com.apple.quarantine /Applications/Tico.app`).
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, 'rc') }}
+          args: ${{ matrix.args }}

@@ -139,16 +139,11 @@ export interface Bootstrap {
   auth_required: boolean;
   /** Stable cause for a failure, or null when the daemon is ready. */
   problem:
-    | "port_in_use"
-    | "remote_unreachable"
-    | "not_installed"
-    | "startup_failed"
-    | null;
+    "port_in_use" | "remote_unreachable" | "not_installed" | "startup_failed" | null;
   detail: string | null;
 }
 
-const FALLBACK_URL =
-  import.meta.env.VITE_TICO_URL ?? "http://127.0.0.1:8000";
+const FALLBACK_URL = import.meta.env.VITE_TICO_URL ?? "http://127.0.0.1:8000";
 
 let daemonUrl = FALLBACK_URL;
 let authToken: string | null = null;
@@ -215,8 +210,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ model_id: model_id ?? null, auto_download }),
     }),
-  stopLocal: () =>
-    jsonFetch<RuntimeStatus>("/api/local/stop", { method: "POST" }),
+  stopLocal: () => jsonFetch<RuntimeStatus>("/api/local/stop", { method: "POST" }),
   updateConfig: (patch: Record<string, unknown>) =>
     jsonFetch<PublicConfig>("/api/config", {
       method: "PATCH",
@@ -315,9 +309,7 @@ export async function streamChat(
     buffer = parts.pop() ?? "";
 
     for (const part of parts) {
-      const line = part
-        .split("\n")
-        .find((l) => l.startsWith("data: "));
+      const line = part.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
       const raw = line.slice(6).trim();
       if (raw === "[DONE]") return;

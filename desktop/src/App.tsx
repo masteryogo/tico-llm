@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
+  Bootstrap,
   CatalogItem,
   ChatMessage,
   Conversation,
-  DAEMON_URL,
   DaemonStatus,
   DocumentRecord,
   RetrievedChunk,
   RoutingMode,
+  getDaemonUrl,
+  initDaemonConnection,
   streamChat,
 } from "./api";
 import { MarkdownProse } from "./markdown";
+import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
 
 type Tab = "chat" | "models" | "rag" | "providers";
 type ThemeMode = "light" | "dark";
@@ -22,7 +25,7 @@ function readInitialTheme(): ThemeMode {
     if (attr === "dark" || attr === "light") return attr;
   }
   try {
-    const saved = localStorage.getItem("pocketllm-theme");
+    const saved = localStorage.getItem("tico-theme");
     if (saved === "dark" || saved === "light") return saved;
   } catch {
     // Storage access can fail in restricted contexts
@@ -36,22 +39,10 @@ function readInitialTheme(): ThemeMode {
   return "light";
 }
 
-const MODE_LABELS: Record<RoutingMode, string> = {
-  local: "Offline local",
-  auto: "Automático",
-  cloud_free: "Nuvem gratuita",
-};
-
-const PROVIDER_LABELS: Record<string, string> = {
-  local: "Motor local",
-  groq: "Groq",
-  gemini: "Google Gemini",
-  openrouter: "OpenRouter",
-};
-
-function formatProviderName(raw?: string | null): string {
-  if (!raw) return "Conectando ao motor";
-  return PROVIDER_LABELS[raw] ?? raw;
+/** Display name for a routing provider, falling back to the raw id. */
+function formatProviderName(copy: UiCopy, raw?: string | null): string {
+  if (!raw) return copy.connectingEngine;
+  return copy.providersMap[raw] ?? raw;
 }
 
 function TrashIcon() {
@@ -98,6 +89,8 @@ function MoonIcon() {
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [locale, setLocale] = useState<Locale>(readInitialLocale);
+  const copy = MESSAGES[locale];
   const [tab, setTab] = useState<Tab>("chat");
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -112,6 +105,7 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [busyLocal, setBusyLocal] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
 
   // RAG workbench state
   const [ragPath, setRagPath] = useState("");
@@ -130,7 +124,14 @@ export default function App() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  async function refreshAll() {
+  async function retryBootstrap() {
+    setError(null);
+    setBootstrap(await initDaemonConnection());
+  }
+
+  // Memoised so the mount effect can depend on it honestly; it only changes
+  // when the locale does, because the error copy is locale-specific.
+  const refreshAll = useCallback(async () => {
     try {
       const [st, cat, convs, docs] = await Promise.all([
         api.getStatus(),
@@ -145,14 +146,33 @@ export default function App() {
       setDocuments(docs);
       setError(null);
     } catch {
-      setError(
-        `O serviço local não respondeu em ${DAEMON_URL}. Inicie o servidor com "pocketllm serve" no terminal.`
-      );
+      setError(copy.errors.daemonOffline(getDaemonUrl()));
     }
-  }
+  }, [copy]);
 
   useEffect(() => {
-    refreshAll();
+    let cancelled = false;
+    // Resolve the daemon URL and token through the shell before the first
+    // request: until this settles, api calls would use the fallback URL and
+    // send no Authorization header.
+    initDaemonConnection().then((report) => {
+      if (!cancelled) setBootstrap(report);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!bootstrap) return;
+    if (bootstrap.ready) {
+      refreshAll();
+    } else {
+      setError(bootstrap.detail);
+    }
+  }, [bootstrap, refreshAll]);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       api
         .getStatus()
@@ -166,9 +186,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.setAttribute("lang", locale);
+    try {
+      localStorage.setItem("tico-lang", locale);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [locale]);
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try {
-      localStorage.setItem("pocketllm-theme", theme);
+      localStorage.setItem("tico-theme", theme);
     } catch {
       // Ignore storage write errors
     }
@@ -195,7 +224,7 @@ export default function App() {
 
   async function createNewConversation() {
     try {
-      const conv = await api.createConversation("Nova conversa");
+      const conv = await api.createConversation(copy.history.defaultTitle);
       setConversations((prev) => [conv, ...prev]);
       setActiveConvId(conv.id);
       setMessages([]);
@@ -296,10 +325,10 @@ export default function App() {
         {
           onMeta: (meta) => {
             setMessages((prev) => {
-              const copy = [...prev];
-              const last = copy[copy.length - 1];
+              const next = [...prev];
+              const last = next[next.length - 1];
               if (last && last.role === "assistant") {
-                copy[copy.length - 1] = {
+                next[next.length - 1] = {
                   ...last,
                   provider: meta.provider,
                   model: meta.model,
@@ -308,17 +337,17 @@ export default function App() {
                   rag_sources: meta.rag_sources ?? last.rag_sources,
                 };
               }
-              return copy;
+              return next;
             });
           },
           onToken: (tok) => {
             setMessages((prev) => {
-              const copy = [...prev];
-              const last = copy[copy.length - 1];
+              const next = [...prev];
+              const last = next[next.length - 1];
               if (last && last.role === "assistant") {
-                copy[copy.length - 1] = { ...last, content: last.content + tok };
+                next[next.length - 1] = { ...last, content: last.content + tok };
               }
-              return copy;
+              return next;
             });
           },
         }
@@ -357,7 +386,7 @@ export default function App() {
       );
       setRagNoteTitle("");
       setRagNoteText("");
-      setRagFeedback("Nota salva no índice local.");
+      setRagFeedback(copy.ragView.noteSavedFeedback);
       setTimeout(() => setRagFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
@@ -386,7 +415,7 @@ export default function App() {
       setGroqKey("");
       setGeminiKey("");
       setOpenrouterKey("");
-      setKeysFeedback("Chaves salvas.");
+      setKeysFeedback(copy.providersView.keysSavedFeedback);
       setTimeout(() => setKeysFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
@@ -414,9 +443,9 @@ export default function App() {
     <div className="shell">
       <aside className="rail">
         <div className="rail-top">
-          <h1 className="brand-mark">PocketLLM</h1>
+          <h1 className="brand-mark">Tico</h1>
           <div className="rail-top-actions">
-            <span className="daemon-indicator" title={DAEMON_URL}>
+            <span className="daemon-indicator" title={getDaemonUrl()}>
               <span
                 className={`status-dot ${status ? "status-dot-online" : "status-dot-offline"}`}
               />
@@ -425,22 +454,31 @@ export default function App() {
             <button
               type="button"
               className="theme-toggle"
-              aria-label={theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro"}
-              title={theme === "dark" ? "Tema claro" : "Tema escuro"}
+              aria-label={theme === "dark" ? copy.topbar.switchToLight : copy.topbar.switchToDark}
+              title={theme === "dark" ? copy.topbar.lightTitle : copy.topbar.darkTitle}
               onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
             >
               {theme === "dark" ? <SunIcon /> : <MoonIcon />}
             </button>
+            <button
+              type="button"
+              className="theme-toggle lang-toggle"
+              aria-label={copy.topbar.switchLangTitle}
+              title={copy.topbar.switchLangTitle}
+              onClick={() => setLocale((prev) => (prev === "pt-BR" ? "en" : "pt-BR"))}
+            >
+              {locale === "pt-BR" ? "EN" : "PT"}
+            </button>
           </div>
         </div>
 
-        <nav className="rail-nav" aria-label="Seções principais">
+        <nav className="rail-nav" aria-label={copy.nav.ariaLabel}>
           <button
             type="button"
             className={`rail-tab ${tab === "chat" ? "rail-tab-active" : ""}`}
             onClick={() => setTab("chat")}
           >
-            <span>Conversa</span>
+            <span>{copy.nav.chat}</span>
             <span className="rail-count">{conversations.length}</span>
           </button>
           <button
@@ -448,7 +486,7 @@ export default function App() {
             className={`rail-tab ${tab === "models" ? "rail-tab-active" : ""}`}
             onClick={() => setTab("models")}
           >
-            <span>Modelos locais</span>
+            <span>{copy.nav.models}</span>
             <span className="rail-count">{chatCatalog.length}</span>
           </button>
           <button
@@ -456,7 +494,7 @@ export default function App() {
             className={`rail-tab ${tab === "rag" ? "rail-tab-active" : ""}`}
             onClick={() => setTab("rag")}
           >
-            <span>Documentos</span>
+            <span>{copy.nav.rag}</span>
             <span className="rail-count">{documents.length}</span>
           </button>
           <button
@@ -464,14 +502,14 @@ export default function App() {
             className={`rail-tab ${tab === "providers" ? "rail-tab-active" : ""}`}
             onClick={() => setTab("providers")}
           >
-            <span>Provedores</span>
+            <span>{copy.nav.providers}</span>
             <span className="rail-count">{configuredCloudCount}/3</span>
           </button>
         </nav>
 
         <div className="rail-history-wrap">
           <div className="rail-section-bar">
-            <span className="rail-section-title">Histórico</span>
+            <span className="rail-section-title">{copy.history.title}</span>
             <button type="button" className="new-conv-btn" onClick={createNewConversation}>
               + Nova conversa
             </button>
@@ -479,7 +517,7 @@ export default function App() {
 
           <div className="history-list">
             {conversations.length === 0 && (
-              <div className="history-empty">Nenhuma conversa salva ainda.</div>
+              <div className="history-empty">{copy.history.empty}</div>
             )}
             {conversations.map((c) => (
               <div
@@ -497,7 +535,7 @@ export default function App() {
                   type="button"
                   className="history-delete"
                   aria-label={`Excluir conversa ${c.title}`}
-                  title="Excluir conversa"
+                  title={copy.history.deleteTitle}
                   onClick={() => removeConversation(c.id)}
                 >
                   <TrashIcon />
@@ -507,11 +545,11 @@ export default function App() {
           </div>
         </div>
 
-        <section className="swap-meter" aria-label="Medidor de memória anti-swap">
+        <section className="swap-meter" aria-label={copy.meter.ariaLabel}>
           <div className="meter-header">
-            <span className="meter-title">Memória anti-swap</span>
+            <span className="meter-title">{copy.meter.title}</span>
             <span className="meter-backend">
-              {status ? status.hardware.best_backend : "sem leitura"}
+              {status ? status.hardware.best_backend : copy.meter.noReading}
             </span>
           </div>
 
@@ -530,7 +568,7 @@ export default function App() {
 
           <div
             className="meter-track"
-            title={`Orçamento seguro: ${safeCeiling.toFixed(2)} GB de ${ramTotal.toFixed(2)} GB totais (faixa hachurada reservada ao sistema operacional)`}
+            title={copy.meter.trackTitle(safeCeiling.toFixed(2), ramTotal.toFixed(2))}
           >
             {localReady ? (
               <div className="meter-fill-active" style={{ width: `${activeFillPct}%` }} />
@@ -544,9 +582,9 @@ export default function App() {
             <span className="meter-model-id">
               {localReady
                 ? activeLocalModel
-                : (status?.recommended.model.id ?? "llama-server parado")}
+                : (status?.recommended.model.id ?? copy.meter.stoppedServer)}
             </span>
-            <span>{localReady ? "em memória" : "parado"}</span>
+            <span>{localReady ? copy.meter.inMemory : copy.meter.stopped}</span>
           </div>
 
           <button
@@ -556,17 +594,17 @@ export default function App() {
             onClick={() => toggleLocalRuntime()}
           >
             {busyLocal
-              ? "Preparando motor local..."
+              ? copy.meter.preparing
               : localReady
-                ? "Descarregar da memória"
-                : `Carregar ${status?.recommended.model.id ?? "modelo local"}`}
+                ? copy.meter.unload
+                : `Carregar ${status?.recommended.model.id ?? copy.meter.localFallbackName}`}
           </button>
         </section>
       </aside>
 
       <main className="workspace">
         <header className="instrument-bar">
-          <div className="route-switch" role="group" aria-label="Modo de roteamento">
+          <div className="route-switch" role="group" aria-label={copy.topbar.routeGroupAria}>
             {(["local", "auto", "cloud_free"] as RoutingMode[]).map((m) => {
               const active = mode === m;
               return (
@@ -578,7 +616,7 @@ export default function App() {
                   onClick={() => changeMode(m)}
                 >
                   {active && <span className="route-pip" />}
-                  {MODE_LABELS[m]}
+                  {copy.topbar.modes[m]}
                 </button>
               );
             })}
@@ -600,71 +638,57 @@ export default function App() {
 
         <section className="stage">
           <div className="stage-inner">
-            {error && (
-              <div className="fault-banner" role="alert">
-                <span>{error}</span>
-                <button type="button" className="action-btn" onClick={refreshAll}>
+            {bootstrap?.problem ? (
+              <div className="fault-banner fault-banner-blocking" role="alert">
+                <div className="fault-text">
+                  <strong>{copy.bootstrap[bootstrap.problem]}</strong>
+                  <span>{bootstrap.detail}</span>
+                </div>
+                <button type="button" className="action-btn" onClick={retryBootstrap}>
                   Tentar novamente
                 </button>
               </div>
+            ) : (
+              error && (
+                <div className="fault-banner" role="alert">
+                  <span>{error}</span>
+                  <button type="button" className="action-btn" onClick={refreshAll}>
+                    Tentar novamente
+                  </button>
+                </div>
+              )
             )}
 
             {tab === "chat" && (
               <>
                 {messages.length === 0 ? (
                   <div className="briefing">
-                    <h2 className="briefing-heading">
-                      Execução local dimensionada para a memória disponível, com contingência transparente.
-                    </h2>
+                    <h2 className="briefing-heading">{copy.briefing.heading}</h2>
                     <p className="briefing-copy">
                       {status
-                        ? `Esta máquina (${status.hardware.cpu_brand}) mantém ${status.hardware.safe_ram_budget_gb.toFixed(1)} GB livres de risco de swap. Cada resposta informa qual motor processou o pedido e o tempo gasto.`
-                        : "Conecte o servidor local para inspecionar o orçamento de memória desta máquina e iniciar uma conversa."}
+                        ? copy.briefing.connected(
+                            status.hardware.cpu_brand,
+                            status.hardware.safe_ram_budget_gb.toFixed(1)
+                          )
+                        : copy.briefing.disconnected}
                     </p>
 
                     <div className="starter-list">
-                      <button
-                        type="button"
-                        className="starter-row"
-                        onClick={() =>
-                          applyStarterPrompt(
-                            "Explique de forma objetiva como a quantização do KV cache evita paginação em disco durante contextos longos."
-                          )
-                        }
-                      >
-                        <span>Como a quantização do KV cache evita swap em contextos longos?</span>
-                        <span className="starter-tag">{MODE_LABELS[mode]}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="starter-row"
-                        onClick={() =>
-                          applyStarterPrompt(
-                            "Escreva uma função em Python sem dependências externas para buscar trechos relevantes com SQLite FTS5 e ranking BM25."
-                          )
-                        }
-                      >
-                        <span>Gerar exemplo de busca local com SQLite FTS5 e BM25 em Python</span>
-                        <span className="starter-tag">código</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="starter-row"
-                        onClick={() =>
-                          applyStarterPrompt(
-                            "Resuma os pontos principais dos meus documentos locais e cite os trechos usados.",
-                            true
-                          )
-                        }
-                      >
-                        <span>
-                          Resumir documentos indexados com citação dos trechos ({documents.length}{" "}
-                          no índice)
-                        </span>
-                        <span className="starter-tag">RAG local</span>
-                      </button>
+                      {copy.briefing
+                        .starters(copy.topbar.modes[mode], documents.length)
+                        .map((starter) => (
+                          <button
+                            key={starter.prompt}
+                            type="button"
+                            className="starter-row"
+                            onClick={() =>
+                              applyStarterPrompt(starter.prompt, starter.enableDocs)
+                            }
+                          >
+                            <span>{starter.label}</span>
+                            <span className="starter-tag">{starter.tag}</span>
+                          </button>
+                        ))}
                     </div>
                   </div>
                 ) : (
@@ -683,14 +707,14 @@ export default function App() {
                                   m.provider === "local" ? "engine-pip-local" : "engine-pip-cloud"
                                 }
                               />
-                              {formatProviderName(m.provider)}
+                              {formatProviderName(copy, m.provider)}
                             </span>
                             {m.model && <span className="provenance-mono">{m.model}</span>}
                             {m.latency_ms ? (
                               <span className="provenance-mono">{m.latency_ms.toFixed(0)} ms</span>
                             ) : null}
                             {m.fallback_used && (
-                              <span className="fallback-flag">Contingência após limite 429</span>
+                              <span className="fallback-flag">{copy.chat.fallback429}</span>
                             )}
                           </div>
 
@@ -712,7 +736,7 @@ export default function App() {
                                         {s.title} (trecho {s.chunk_index + 1})
                                       </span>
                                       <span className="provenance-mono">
-                                        {s.method === "hybrid" ? "BM25 + vetorial" : "BM25"} (
+                                        {s.method === "hybrid" ? copy.chat.hybridMethod : copy.chat.bm25Method} (
                                         {s.score})
                                       </span>
                                     </div>
@@ -736,27 +760,25 @@ export default function App() {
             {tab === "models" && (
               <>
                 <div className="view-header">
-                  <h2 className="view-title">Catálogo de modelos locais (GGUF)</h2>
+                  <h2 className="view-title">{copy.modelsView.title}</h2>
                   <p className="view-subtitle">
-                    Dimensionados automaticamente para o orçamento seguro de{" "}
-                    {safeCeiling.toFixed(2)} GB desta máquina, ajustando janela de contexto e
-                    quantização do KV cache antes da execução.
+                    {copy.modelsView.subtitle(safeCeiling.toFixed(2))}
                   </p>
                 </div>
 
                 <div className="ledger">
                   <div className="ledger-head models-columns">
-                    <span>Modelo</span>
-                    <span>Plano de execução</span>
-                    <span>Diagnóstico</span>
-                    <span style={{ textAlign: "right" }}>Ação</span>
+                    <span>{copy.modelsView.colModel}</span>
+                    <span>{copy.modelsView.colPlan}</span>
+                    <span>{copy.modelsView.colDiag}</span>
+                    <span style={{ textAlign: "right" }}>{copy.ragView.colAction}</span>
                   </div>
 
                   {catalog.map((item) => {
                     const isRunning = localReady && activeLocalModel === item.model.id;
                     const gpuLabel =
                       item.plan.n_gpu_layers >= 999
-                        ? "GPU total"
+                        ? copy.modelsView.gpuFull
                         : item.plan.n_gpu_layers > 0
                           ? `${item.plan.n_gpu_layers} cam. GPU`
                           : "CPU";
@@ -767,7 +789,7 @@ export default function App() {
                           <div className="cell-title">
                             {item.model.display_name}
                             {item.recommended && (
-                              <span className="tag tag-recommended">Recomendado</span>
+                              <span className="tag tag-recommended">{copy.modelsView.recommended}</span>
                             )}
                           </div>
                           <div className="cell-note">{item.model.notes}</div>
@@ -787,7 +809,7 @@ export default function App() {
                           <span
                             className={`tag ${item.plan.fits_safely ? "tag-safe" : "tag-risk"}`}
                           >
-                            {item.plan.fits_safely ? "Seguro" : "Risco de swap"}
+                            {item.plan.fits_safely ? copy.modelsView.safe : copy.modelsView.swapRisk}
                           </span>
                           <div className="cell-mono-sub">
                             est. {item.plan.estimated_total_gb.toFixed(2)} GB
@@ -797,7 +819,7 @@ export default function App() {
                         <div className="cell-action">
                           {item.model.role === "embedding" ? (
                             <span className="tag tag-neutral">
-                              {item.downloaded ? "Embeddings prontos" : "Sob demanda"}
+                              {item.downloaded ? copy.modelsView.embeddingsReady : copy.modelsView.onDemand}
                             </span>
                           ) : isRunning ? (
                             <button
@@ -815,7 +837,7 @@ export default function App() {
                               disabled={busyLocal}
                               onClick={() => toggleLocalRuntime(item.model.id)}
                             >
-                              {item.downloaded ? "Carregar na memória" : "Baixar e carregar"}
+                              {item.downloaded ? copy.modelsView.loadInMemory : copy.modelsView.downloadAndLoad}
                             </button>
                           )}
                         </div>
@@ -829,23 +851,18 @@ export default function App() {
             {tab === "rag" && (
               <>
                 <div className="view-header">
-                  <h2 className="view-title">Base de documentos locais</h2>
-                  <p className="view-subtitle">
-                    Indexação em SQLite FTS5 com ranking BM25 em disco local, sem enviar seus
-                    arquivos completos nem exigir PyTorch na memória.
-                  </p>
+                  <h2 className="view-title">{copy.ragView.title}</h2>
+                  <p className="view-subtitle">{copy.ragView.subtitle}</p>
                 </div>
 
                 <div className="split-panels">
                   <div className="panel-section">
-                    <h3 className="panel-heading">Indexar arquivo ou pasta</h3>
-                    <p className="panel-desc">
-                      Suporta Markdown, texto, código-fonte e PDFs (quando pypdf estiver instalado).
-                    </p>
+                    <h3 className="panel-heading">{copy.ragView.ingestHeading}</h3>
+                    <p className="panel-desc">{copy.ragView.ingestDesc}</p>
                     <div className="inline-row">
                       <input
                         className="text-field"
-                        placeholder="Ex: C:\Users\voce\Documentos\notas"
+                        placeholder={copy.ragView.ingestPlaceholder}
                         value={ragPath}
                         onChange={(e) => setRagPath(e.target.value)}
                       />
@@ -864,7 +881,7 @@ export default function App() {
                     <div className="inline-row">
                       <input
                         className="text-field"
-                        placeholder="Termos para testar a recuperação..."
+                        placeholder={copy.ragView.searchPlaceholder}
                         value={ragQuery}
                         onChange={(e) => setRagQuery(e.target.value)}
                         onKeyDown={(e) => {
@@ -896,20 +913,18 @@ export default function App() {
                   </div>
 
                   <div className="panel-section">
-                    <h3 className="panel-heading">Salvar nota rápida</h3>
-                    <p className="panel-desc">
-                      Cole trechos técnicos, atas ou referências direto no índice SQLite.
-                    </p>
+                    <h3 className="panel-heading">{copy.ragView.noteHeading}</h3>
+                    <p className="panel-desc">{copy.ragView.noteDesc}</p>
                     <input
                       className="text-field"
-                      placeholder="Título da nota"
+                      placeholder={copy.ragView.noteTitlePlaceholder}
                       value={ragNoteTitle}
                       onChange={(e) => setRagNoteTitle(e.target.value)}
                     />
                     <textarea
                       className="text-field"
                       rows={5}
-                      placeholder="Conteúdo da nota..."
+                      placeholder={copy.ragView.noteBodyPlaceholder}
                       value={ragNoteText}
                       onChange={(e) => setRagNoteText(e.target.value)}
                     />
@@ -928,10 +943,10 @@ export default function App() {
 
                 <div className="ledger">
                   <div className="ledger-head docs-columns">
-                    <span>Documento</span>
-                    <span>Trechos</span>
-                    <span>Origem</span>
-                    <span>Ação</span>
+                    <span>{copy.ragView.colDoc}</span>
+                    <span>{copy.ragView.colChunks}</span>
+                    <span>{copy.ragView.colSource}</span>
+                    <span>{copy.ragView.colAction}</span>
                   </div>
                   {documents.length === 0 ? (
                     <div className="ledger-row">
@@ -971,23 +986,21 @@ export default function App() {
             {tab === "providers" && (
               <>
                 <div className="view-header">
-                  <h2 className="view-title">Roteamento híbrido e provedores gratuitos</h2>
+                  <h2 className="view-title">{copy.providersView.title}</h2>
                   <p className="view-subtitle">
-                    Nos modos Automático e Nuvem gratuita, o roteador alterna entre Groq, Google
-                    Gemini e OpenRouter ao receber erro 429, caindo para o motor local se ficar
-                    offline.
+                    {copy.providersView.subtitle}
                   </p>
                 </div>
 
                 <div className="ledger">
                   <div className="ledger-head providers-columns">
-                    <span>Motor</span>
-                    <span>Modelo ativo</span>
-                    <span>Estado</span>
+                    <span>{copy.providersView.colEngine}</span>
+                    <span>{copy.providersView.colModel}</span>
+                    <span>{copy.providersView.colState}</span>
                   </div>
                   {status?.providers.map((p) => (
                     <div key={p.name} className="ledger-row providers-columns">
-                      <div className="cell-title">{formatProviderName(p.name)}</div>
+                      <div className="cell-title">{formatProviderName(copy, p.name)}</div>
                       <div className="cell-mono cell-truncate" title={p.model}>
                         {p.model}
                       </div>
@@ -997,13 +1010,13 @@ export default function App() {
                             Em pausa ({p.cooldown_remaining_s.toFixed(0)}s)
                           </span>
                         ) : p.available ? (
-                          <span className="tag tag-safe">Disponível</span>
+                          <span className="tag tag-safe">{copy.providersView.available}</span>
                         ) : p.configured ? (
                           <span className="tag tag-neutral">
-                            {p.name === "local" ? "Parado" : (p.last_error ?? "Indisponível")}
+                            {p.name === "local" ? copy.providersView.stopped : (p.last_error ?? copy.providersView.unavailable)}
                           </span>
                         ) : (
-                          <span className="tag tag-neutral">Sem chave</span>
+                          <span className="tag tag-neutral">{copy.providersView.noKey}</span>
                         )}
                       </div>
                     </div>
@@ -1011,17 +1024,14 @@ export default function App() {
                 </div>
 
                 <div className="panel-section" style={{ maxWidth: 560 }}>
-                  <h3 className="panel-heading">Chaves de API gratuitas</h3>
-                  <p className="panel-desc">
-                    Armazenadas localmente em ~/.pocketllm/config.json. Campos deixados em branco
-                    mantêm a chave já salva.
-                  </p>
+                  <h3 className="panel-heading">{copy.providersView.keysHeading}</h3>
+                  <p className="panel-desc">{copy.providersView.keysDesc}</p>
 
                   <label className="field-group">
                     <span className="field-label">
-                      <span>Groq</span>
+                      <span>{copy.providersMap.groq}</span>
                       <span className="field-state">
-                        {status?.config.groq_configured ? "configurada" : "não configurada"}
+                        {status?.config.groq_configured ? copy.providersView.configured : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1035,9 +1045,9 @@ export default function App() {
 
                   <label className="field-group">
                     <span className="field-label">
-                      <span>Google Gemini</span>
+                      <span>{copy.providersMap.gemini}</span>
                       <span className="field-state">
-                        {status?.config.gemini_configured ? "configurada" : "não configurada"}
+                        {status?.config.gemini_configured ? copy.providersView.configured : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1051,9 +1061,9 @@ export default function App() {
 
                   <label className="field-group">
                     <span className="field-label">
-                      <span>OpenRouter (modelos :free)</span>
+                      <span>{copy.providersView.openrouterLabel}</span>
                       <span className="field-state">
-                        {status?.config.openrouter_configured ? "configurada" : "não configurada"}
+                        {status?.config.openrouter_configured ? copy.providersView.configured : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1088,7 +1098,7 @@ export default function App() {
                 ref={composerRef}
                 rows={2}
                 className="composer-input"
-                placeholder="Escreva sua pergunta..."
+                placeholder={copy.composer.placeholder}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1101,8 +1111,8 @@ export default function App() {
               <div className="composer-bar">
                 <span className="composer-hint">
                   {useRag && documents.length === 0
-                    ? "Consulta ativa sem documentos no índice — adicione arquivos na aba Documentos."
-                    : "Enter para enviar, Shift+Enter para nova linha"}
+                    ? copy.composer.ragEmptyHint
+                    : copy.composer.shortcutHint}
                 </span>
                 <button
                   type="button"
@@ -1110,7 +1120,7 @@ export default function App() {
                   disabled={sending || !input.trim()}
                   onClick={handleSend}
                 >
-                  {sending ? "Gerando..." : "Enviar"}
+                  {sending ? copy.composer.sending : copy.composer.send}
                 </button>
               </div>
             </div>

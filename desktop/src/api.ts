@@ -131,12 +131,72 @@ export interface RetrievedChunk {
   method: "bm25" | "hybrid";
 }
 
-export const DAEMON_URL =
-  import.meta.env.VITE_POCKETLLM_URL ?? "http://127.0.0.1:8000";
+/** How the shell resolved the daemon, and whether it is usable. */
+export interface Bootstrap {
+  url: string;
+  ready: boolean;
+  managed: boolean;
+  auth_required: boolean;
+  /** Stable cause for a failure, or null when the daemon is ready. */
+  problem:
+    | "port_in_use"
+    | "remote_unreachable"
+    | "not_installed"
+    | "startup_failed"
+    | null;
+  detail: string | null;
+}
+
+const FALLBACK_URL =
+  import.meta.env.VITE_TICO_URL ?? "http://127.0.0.1:8000";
+
+let daemonUrl = FALLBACK_URL;
+let authToken: string | null = null;
+
+/**
+ * Ask the Rust shell where the daemon is and which token to present.
+ *
+ * The shell is the only layer that knows this: it resolved TICO_URL,
+ * proved the listener is really Tico, and read the token file. Outside
+ * Tauri (plain `vite dev` in a browser) `invoke` is unavailable, so the build
+ * time env var remains as a fallback.
+ */
+export async function initDaemonConnection(): Promise<Bootstrap> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const report = await invoke<Bootstrap>("daemon_bootstrap");
+    daemonUrl = report.url;
+    authToken = await invoke<string | null>("daemon_token");
+    return report;
+  } catch {
+    daemonUrl = FALLBACK_URL;
+    authToken = null;
+    return {
+      url: FALLBACK_URL,
+      ready: true,
+      managed: false,
+      auth_required: false,
+      problem: null,
+      detail: null,
+    };
+  }
+}
+
+export function getDaemonUrl(): string {
+  return daemonUrl;
+}
+
+function authHeaders(): Record<string, string> {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+}
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(`${DAEMON_URL}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  const resp = await fetch(`${daemonUrl}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+      ...(init?.headers ?? {}),
+    },
     ...init,
   });
   if (!resp.ok) {
@@ -217,9 +277,9 @@ export async function streamChat(
     onToken: (token: string) => void;
   }
 ): Promise<void> {
-  const resp = await fetch(`${DAEMON_URL}/v1/chat/completions`, {
+  const resp = await fetch(`${daemonUrl}/v1/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
       model: params.model ?? "auto",
       messages: params.messages,
@@ -236,9 +296,9 @@ export async function streamChat(
   }
 
   const baseMeta: StreamMeta = {
-    provider: resp.headers.get("X-PocketLLM-Provider") ?? "unknown",
-    model: resp.headers.get("X-PocketLLM-Model") ?? "auto",
-    fallback_used: resp.headers.get("X-PocketLLM-Fallback") === "true",
+    provider: resp.headers.get("X-Tico-Provider") ?? "unknown",
+    model: resp.headers.get("X-Tico-Model") ?? "auto",
+    fallback_used: resp.headers.get("X-Tico-Fallback") === "true",
   };
   callbacks.onMeta(baseMeta);
 
@@ -263,12 +323,12 @@ export async function streamChat(
       if (raw === "[DONE]") return;
       try {
         const parsed = JSON.parse(raw);
-        if (parsed.pocketllm || parsed.rag_sources) {
+        if (parsed.tico || parsed.rag_sources) {
           callbacks.onMeta({
-            provider: parsed.pocketllm?.provider ?? baseMeta.provider,
-            model: parsed.pocketllm?.model ?? baseMeta.model,
-            fallback_used: parsed.pocketllm?.fallback_used ?? baseMeta.fallback_used,
-            latency_ms: parsed.pocketllm?.latency_ms,
+            provider: parsed.tico?.provider ?? baseMeta.provider,
+            model: parsed.tico?.model ?? baseMeta.model,
+            fallback_used: parsed.tico?.fallback_used ?? baseMeta.fallback_used,
+            latency_ms: parsed.tico?.latency_ms,
             rag_sources: parsed.rag_sources,
           });
         }

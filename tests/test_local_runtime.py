@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pocketllm.core.catalog import get_model, plan_for_model
-from pocketllm.core.hardware import GPUInfo, HardwareProfile
-from pocketllm.core.local_runtime import (
+from tico_llm.core.catalog import get_model, plan_for_model
+from tico_llm.core.hardware import GPUInfo, HardwareProfile
+from tico_llm.core.local_runtime import (
     build_llama_server_cmd,
     select_cudart_asset,
     select_release_asset,

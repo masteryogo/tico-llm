@@ -3,10 +3,40 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pocketllm"
+name = "tico-llm"
 version = "0.1.0"
 description = "Local-first lightweight LLM daemon, hybrid router, and RAG for any PC (4GB+ RAM)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "João Pedro" }]
+keywords = [
+    "llm",
+    "local-llm",
+    "llama-cpp",
+    "gguf",
+    "openai-compatible",
+    "rag",
+    "offline-ai",
+    "low-memory",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn>=0.32.0",
@@ -17,6 +47,7 @@ dependencies = [
     "typer>=0.12.5",
     "rich>=13.9.0",
     "prompt_toolkit>=3.0.48",
+    "textual>=1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -29,11 +60,20 @@ dev = [
     "ruff>=0.7.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/masteryogo/tico-llm"
+Repository = "https://github.com/masteryogo/tico-llm"
+Issues = "https://github.com/masteryogo/tico-llm/issues"
+Changelog = "https://github.com/masteryogo/tico-llm/blob/main/CHANGELOG.md"
+
 [project.scripts]
-pocketllm = "pocketllm.cli.main:app"
+tico = "tico_llm.cli.main:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["pocketllm"]
+packages = ["tico_llm"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"tico_llm/py.typed" = "tico_llm/py.typed"
 
 [tool.ruff]
 line-length = 100

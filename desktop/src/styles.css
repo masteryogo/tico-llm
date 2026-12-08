@@ -1362,3 +1362,26 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+/* Blocking bootstrap failure: the app cannot reach a trustworthy daemon. */
+.fault-banner-blocking {
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.fault-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fault-text strong {
+  font-weight: 600;
+}
+
+/* Language toggle sits beside the theme toggle and shows the target locale. */
+.lang-toggle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

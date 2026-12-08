@@ -1,6 +1,18 @@
-use std::net::TcpStream;
+//! Tico desktop shell.
+//!
+//! The shell owns three responsibilities the web layer cannot: resolving which
+//! daemon to talk to, proving that the listener on that address really is
+//! Tico before any conversation is sent to it, and supervising the child
+//! process when the daemon is ours to start.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
 use tauri::{Manager, RunEvent};
 
 #[cfg(target_os = "windows")]
@@ -9,68 +21,468 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Value the daemon reports in `/health` so clients can confirm its identity.
+const SERVICE_NAME: &str = "tico";
+const DEFAULT_HOST: &str = "127.0.0.1";
+const DEFAULT_PORT: u16 = 8000;
+const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
+
+// --- Endpoint resolution -------------------------------------------------
+
+/// Where the daemon lives. Resolved once so spawning, probing and the URL
+/// handed to the web layer can never disagree.
+#[derive(Clone, Debug)]
+struct Endpoint {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+impl Endpoint {
+    /// Parse `TICO_URL`, falling back to the local default.
+    fn resolve() -> Self {
+        std::env::var("TICO_URL")
+            .ok()
+            .as_deref()
+            .and_then(Self::parse)
+            .unwrap_or_else(|| Self {
+                scheme: "http".into(),
+                host: DEFAULT_HOST.into(),
+                port: DEFAULT_PORT,
+            })
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim().trim_end_matches('/');
+        let (scheme, rest) = match raw.split_once("://") {
+            Some((s, r)) => (s.to_ascii_lowercase(), r),
+            None => ("http".to_string(), raw),
+        };
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        let authority = rest.split('/').next()?;
+        let default_port = if scheme == "https" { 443 } else { DEFAULT_PORT };
+        // Split off a trailing `:port`, but only when the colon is not part of a
+        // bare IPv6 literal: `[::1]:8000` has one, `[::1]` and `::1` do not.
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) if !h.contains(':') || h.ends_with(']') => match p.parse::<u16>() {
+                Ok(port) => (h, port),
+                Err(_) => (authority, default_port),
+            },
+            _ => (authority, default_port),
+        };
+        if host.is_empty() {
+            return None;
+        }
+        Some(Self {
+            scheme,
+            host: host.trim_matches(|c| c == '[' || c == ']').to_string(),
+            port,
+        })
+    }
+
+    fn url(&self) -> String {
+        if self.host.contains(':') {
+            format!("{}://[{}]:{}", self.scheme, self.host, self.port)
+        } else {
+            format!("{}://{}:{}", self.scheme, self.host, self.port)
+        }
+    }
+
+    /// Only a loopback daemon is ours to start and stop.
+    fn is_local(&self) -> bool {
+        if self.scheme != "http" {
+            return false;
+        }
+        match self.host.as_str() {
+            "localhost" => true,
+            host => host
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false),
+        }
+    }
+
+    fn socket_addr(&self) -> Option<SocketAddr> {
+        (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut it| it.next())
+    }
+}
+
+// --- Health probe --------------------------------------------------------
+
+/// What answered at the endpoint.
+#[derive(Clone, Debug, PartialEq)]
+enum Probe {
+    /// Nothing is listening.
+    Unreachable,
+    /// Something answered, but it is not Tico. Never talk to it.
+    Foreign,
+    /// A Tico daemon answered.
+    Tico { auth_required: bool },
+}
+
+/// Issue a minimal HTTP/1.1 GET to `/health` and classify the responder.
+///
+/// A bare TCP connect would accept any process that happens to hold the port,
+/// and port 8000 is shared with half the web ecosystem. Written by hand so the
+/// shell keeps its dependency footprint (and binary size) small.
+fn probe(endpoint: &Endpoint) -> Probe {
+    if endpoint.scheme != "http" {
+        // No TLS client here; assume a reachable remote and let the web layer report errors.
+        return Probe::Tico {
+            auth_required: true,
+        };
+    }
+
+    let Some(addr) = endpoint.socket_addr() else {
+        return Probe::Unreachable;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) else {
+        return Probe::Unreachable;
+    };
+    let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(PROBE_TIMEOUT));
+
+    let request = format!(
+        "GET /health HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        endpoint.host, endpoint.port
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return Probe::Foreign;
+    }
+
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 2048];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if raw.len() > 64 * 1024 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    let text = String::from_utf8_lossy(&raw);
+    let Some(body) = text.split("\r\n\r\n").nth(1) else {
+        return Probe::Foreign;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return Probe::Foreign;
+    };
+    if json.get("service").and_then(|v| v.as_str()) != Some(SERVICE_NAME) {
+        return Probe::Foreign;
+    }
+    Probe::Tico {
+        auth_required: json
+            .get("auth_required")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    }
+}
+
+/// Poll `/health` until the freshly spawned daemon answers or the deadline passes.
+fn wait_until_ready(endpoint: &Endpoint, timeout: Duration) -> Probe {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match probe(endpoint) {
+            Probe::Unreachable if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            other => return other,
+        }
+    }
+}
+
+// --- Token ---------------------------------------------------------------
+
+fn data_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("TICO_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    Some(PathBuf::from(home).join(".tico"))
+}
+
+/// Read the daemon's bearer token, if this machine has one.
+///
+/// A loopback daemon issues no token; a daemon reachable over the network
+/// requires one, and the desktop app must present it like any other client.
+fn read_token() -> Option<String> {
+    if let Ok(token) = std::env::var("TICO_AUTH_TOKEN") {
+        let token = token.trim().to_string();
+        if !token.is_empty() {
+            return Some(token);
+        }
+    }
+    let path = data_dir()?.join("daemon_token");
+    let token = std::fs::read_to_string(path).ok()?.trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+// --- Daemon supervision --------------------------------------------------
+
 struct ManagedDaemon(Mutex<Option<Child>>);
 
-#[tauri::command]
-fn daemon_url() -> String {
-    std::env::var("POCKETLLM_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
-}
-
-fn is_daemon_running() -> bool {
-    TcpStream::connect("127.0.0.1:8000").is_ok()
-}
-
-fn configure_hidden(cmd: &mut Command) {
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-fn spawn_local_daemon() -> Option<Child> {
-    if is_daemon_running() {
-        return None;
+impl ManagedDaemon {
+    fn shutdown(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
+}
 
-    // Try `pocketllm serve` directly, falling back to `python -m pocketllm.cli.main serve`
-    let mut cmd = Command::new("pocketllm");
-    cmd.args(["serve", "--host", "127.0.0.1", "--port", "8000"]);
-    configure_hidden(&mut cmd);
-    if let Ok(child) = cmd.spawn() {
-        return Some(child);
+/// How startup went, so the UI can explain a failure instead of showing a blank screen.
+#[derive(Clone, Debug, Serialize)]
+struct Bootstrap {
+    url: String,
+    ready: bool,
+    managed: bool,
+    auth_required: bool,
+    /// Stable machine-readable cause, or `null` when everything worked.
+    problem: Option<String>,
+    detail: Option<String>,
+}
+
+fn try_spawn(program: &str, endpoint: &Endpoint) -> Option<Child> {
+    let mut cmd = Command::new(program);
+    if program != "tico" {
+        cmd.args(["-m", "tico_llm.cli.main"]);
     }
-
-    let mut py = Command::new("python");
-    py.args([
-        "-m",
-        "pocketllm.cli.main",
+    cmd.args([
         "serve",
         "--host",
-        "127.0.0.1",
+        &endpoint.host,
         "--port",
-        "8000",
+        &endpoint.port.to_string(),
     ]);
-    configure_hidden(&mut py);
-    py.spawn().ok()
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn().ok()
+}
+
+/// Resolve the daemon, reusing a running one, starting a local one if needed.
+fn bootstrap(endpoint: &Endpoint) -> (Bootstrap, Option<Child>) {
+    let report =
+        |ready, managed, auth_required, problem: Option<&str>, detail: Option<String>| Bootstrap {
+            url: endpoint.url(),
+            ready,
+            managed,
+            auth_required,
+            problem: problem.map(str::to_string),
+            detail,
+        };
+
+    match probe(endpoint) {
+        Probe::Tico { auth_required } => (report(true, false, auth_required, None, None), None),
+        Probe::Foreign => (
+            report(
+                false,
+                false,
+                false,
+                Some("port_in_use"),
+                Some(format!(
+                    "Something other than Tico is answering at {}. \
+                     Tico will not send conversations to it. Stop that process, \
+                     or point TICO_URL at a different port.",
+                    endpoint.url()
+                )),
+            ),
+            None,
+        ),
+        Probe::Unreachable if !endpoint.is_local() => (
+            report(
+                false,
+                false,
+                false,
+                Some("remote_unreachable"),
+                Some(format!(
+                    "No daemon answered at {}, and a remote daemon cannot be started \
+                     from here. Start it on that machine first.",
+                    endpoint.url()
+                )),
+            ),
+            None,
+        ),
+        Probe::Unreachable => {
+            let child = try_spawn("tico", endpoint).or_else(|| try_spawn("python", endpoint));
+            let Some(child) = child else {
+                return (
+                    report(
+                        false,
+                        false,
+                        false,
+                        Some("not_installed"),
+                        Some(
+                            "Could not start the daemon: neither `tico` nor `python` \
+                             was found on PATH. Install Tico (`pip install tico-llm`) \
+                             and reopen this app."
+                                .into(),
+                        ),
+                    ),
+                    None,
+                );
+            };
+
+            match wait_until_ready(endpoint, STARTUP_TIMEOUT) {
+                Probe::Tico { auth_required } => {
+                    (report(true, true, auth_required, None, None), Some(child))
+                }
+                other => {
+                    let detail = if other == Probe::Foreign {
+                        "The daemon started but another service answered first."
+                    } else {
+                        "The daemon was started but never became ready. \
+                         Run `tico serve` in a terminal to see why."
+                    };
+                    (
+                        report(
+                            false,
+                            true,
+                            false,
+                            Some("startup_failed"),
+                            Some(detail.into()),
+                        ),
+                        Some(child),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// --- Commands ------------------------------------------------------------
+
+#[tauri::command]
+fn daemon_url(state: tauri::State<'_, Bootstrap>) -> String {
+    state.url.clone()
+}
+
+#[tauri::command]
+fn daemon_token() -> Option<String> {
+    read_token()
+}
+
+#[tauri::command]
+fn daemon_bootstrap(state: tauri::State<'_, Bootstrap>) -> Bootstrap {
+    state.inner().clone()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let spawned = spawn_local_daemon();
+    let endpoint = Endpoint::resolve();
+    let (report, child) = bootstrap(&endpoint);
 
     let app = tauri::Builder::default()
-        .manage(ManagedDaemon(Mutex::new(spawned)))
-        .invoke_handler(tauri::generate_handler![daemon_url])
+        .manage(ManagedDaemon(Mutex::new(child)))
+        .manage(report)
+        .invoke_handler(tauri::generate_handler![
+            daemon_url,
+            daemon_token,
+            daemon_bootstrap
+        ])
         .build(tauri::generate_context!())
-        .expect("error while building PocketLLM desktop app");
+        .expect("error while building Tico desktop app");
 
     app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<ManagedDaemon>() {
-                if let Ok(mut guard) = state.0.lock() {
-                    if let Some(mut child) = guard.take() {
-                        let _ = child.kill();
-                    }
+        // Reap on window close as well as app exit: a panic in the web layer
+        // must not leave an orphaned llama-server holding gigabytes of RAM.
+        let should_stop = matches!(
+            event,
+            RunEvent::Exit | RunEvent::ExitRequested { .. } | RunEvent::WindowEvent { .. }
+        );
+        if should_stop {
+            if let RunEvent::WindowEvent { ref event, .. } = event {
+                if !matches!(event, tauri::WindowEvent::Destroyed) {
+                    return;
                 }
+            }
+            if let Some(state) = app_handle.try_state::<ManagedDaemon>() {
+                state.shutdown();
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_plain_host_and_port() {
+        let e = Endpoint::parse("http://127.0.0.1:8000").unwrap();
+        assert_eq!(
+            (e.scheme.as_str(), e.host.as_str(), e.port),
+            ("http", "127.0.0.1", 8000)
+        );
+        assert!(e.is_local());
+    }
+
+    #[test]
+    fn defaults_the_port_per_scheme() {
+        assert_eq!(Endpoint::parse("https://example.com").unwrap().port, 443);
+        assert_eq!(Endpoint::parse("http://example.com").unwrap().port, 8000);
+    }
+
+    #[test]
+    fn parses_ipv6_literals() {
+        let e = Endpoint::parse("http://[::1]:8000").unwrap();
+        assert_eq!(e.host, "::1");
+        assert_eq!(e.port, 8000);
+        assert!(e.is_local());
+        assert_eq!(e.url(), "http://[::1]:8000");
+    }
+
+    #[test]
+    fn an_ipv6_literal_without_a_port_keeps_the_default() {
+        let e = Endpoint::parse("http://[::1]").unwrap();
+        assert_eq!(e.host, "::1");
+        assert_eq!(e.port, DEFAULT_PORT);
+        assert!(e.is_local());
+    }
+
+    #[test]
+    fn a_trailing_path_is_ignored() {
+        let e = Endpoint::parse("http://127.0.0.1:8000/v1/").unwrap();
+        assert_eq!(e.port, 8000);
+        assert_eq!(e.url(), "http://127.0.0.1:8000");
+    }
+
+    #[test]
+    fn a_bare_authority_is_accepted() {
+        let e = Endpoint::parse("127.0.0.1:9000").unwrap();
+        assert_eq!((e.scheme.as_str(), e.port), ("http", 9000));
+    }
+
+    #[test]
+    fn rejects_unsupported_schemes() {
+        assert!(Endpoint::parse("ftp://example.com").is_none());
+        assert!(Endpoint::parse("file:///etc/passwd").is_none());
+    }
+
+    #[test]
+    fn remote_daemons_are_not_ours_to_manage() {
+        assert!(!Endpoint::parse("http://192.168.1.5:8000")
+            .unwrap()
+            .is_local());
+        assert!(!Endpoint::parse("https://127.0.0.1:8000")
+            .unwrap()
+            .is_local());
+        assert!(Endpoint::parse("http://localhost:8000").unwrap().is_local());
+    }
 }

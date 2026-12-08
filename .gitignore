@@ -26,7 +26,7 @@ build/
 *.db
 *.db-wal
 *.db-shm
-.pocketllm/
+.tico/
 models/
 bin/
 

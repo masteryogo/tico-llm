@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from pocketllm.core.config import PocketLLMSettings
-from pocketllm.core.local_runtime import RuntimeStatus
-from pocketllm.core.providers import CloudProviderClient, ProviderError, _ProviderSpec
-from pocketllm.core.router import HybridRouter
+from tico_llm.core.config import TicoSettings
+from tico_llm.core.local_runtime import RuntimeStatus
+from tico_llm.core.providers import CloudProviderClient, ProviderError, _ProviderSpec
+from tico_llm.core.router import HybridRouter
 
 
 class FakeLocalRuntime:
@@ -105,7 +105,7 @@ class FakeCloudProvider(CloudProviderClient):
 
 @pytest.mark.asyncio
 async def test_offline_local_mode_never_touches_cloud(tmp_path: Path) -> None:
-    settings = PocketLLMSettings(data_dir=tmp_path, routing_mode="local")
+    settings = TicoSettings(data_dir=tmp_path, routing_mode="local")
     local = FakeLocalRuntime()
     groq = FakeCloudProvider("groq", "llama-3.3-70b-versatile")
     router = HybridRouter(settings, local, cloud_providers=[groq])  # type: ignore[arg-type]
@@ -116,12 +116,12 @@ async def test_offline_local_mode_never_touches_cloud(tmp_path: Path) -> None:
     assert result.meta.provider == "local"
     assert result.meta.fallback_used is False
     assert groq.calls == 0
-    assert result.response["pocketllm"]["provider"] == "local"
+    assert result.response["tico"]["provider"] == "local"
 
 
 @pytest.mark.asyncio
 async def test_429_rotates_across_cloud_free_providers(tmp_path: Path) -> None:
-    settings = PocketLLMSettings(data_dir=tmp_path, routing_mode="auto")
+    settings = TicoSettings(data_dir=tmp_path, routing_mode="auto")
     local = FakeLocalRuntime()
     groq = FakeCloudProvider("groq", "llama-3.3-70b-versatile", fail_status=429)
     gemini = FakeCloudProvider("gemini", "gemini-2.5-flash")
@@ -146,7 +146,7 @@ async def test_429_rotates_across_cloud_free_providers(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_all_cloud_429_falls_back_to_local_llm(tmp_path: Path) -> None:
-    settings = PocketLLMSettings(data_dir=tmp_path, routing_mode="cloud_free")
+    settings = TicoSettings(data_dir=tmp_path, routing_mode="cloud_free")
     local = FakeLocalRuntime()
     groq = FakeCloudProvider("groq", "llama-3.3-70b-versatile", fail_status=429)
     gemini = FakeCloudProvider("gemini", "gemini-2.5-flash", fail_status=429)
@@ -162,7 +162,7 @@ async def test_all_cloud_429_falls_back_to_local_llm(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_stream_429_rotates_and_injects_metadata(tmp_path: Path) -> None:
-    settings = PocketLLMSettings(data_dir=tmp_path, routing_mode="auto")
+    settings = TicoSettings(data_dir=tmp_path, routing_mode="auto")
     local = FakeLocalRuntime()
     groq = FakeCloudProvider("groq", "llama-3.3-70b-versatile", fail_status=429)
     openrouter = FakeCloudProvider("openrouter", "meta-llama/llama-3.3-70b-instruct:free")
@@ -174,5 +174,5 @@ async def test_stream_429_rotates_and_injects_metadata(tmp_path: Path) -> None:
 
     chunks = [chunk async for chunk in stream]
     first_json = json.loads(chunks[0][len("data: ") :].strip())
-    assert first_json["pocketllm"]["provider"] == "openrouter"
-    assert first_json["pocketllm"]["fallback_used"] is True
+    assert first_json["tico"]["provider"] == "openrouter"
+    assert first_json["tico"]["fallback_used"] is True

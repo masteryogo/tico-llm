@@ -1,11 +1,11 @@
 [package]
-name = "pocketllm-desktop"
+name = "tico-desktop"
 version = "0.1.0"
-description = "PocketLLM lightweight Tauri v2 desktop client"
+description = "Tico lightweight Tauri v2 desktop client"
 edition = "2021"
 
 [lib]
-name = "pocketllm_desktop_lib"
+name = "tico_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

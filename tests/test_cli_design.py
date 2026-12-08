@@ -1,4 +1,4 @@
-"""Quality Gate tests verifying the `beautiful-cli-design` contract across PocketLLM CLI."""
+"""Quality Gate tests verifying the `beautiful-cli-design` contract across Tico CLI."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pathlib import Path
 from rich.console import Console
 from typer.testing import CliRunner
 
-from pocketllm.cli.chat_ui import ChatSessionState, handle_slash_command
-from pocketllm.cli.main import app as cli_app
-from pocketllm.cli.theme import (
+from tico_llm.cli.chat_ui import ChatSessionState, handle_slash_command
+from tico_llm.cli.main import app as cli_app
+from tico_llm.cli.theme import (
     EXIT_NOT_FOUND,
     EXIT_UNAVAILABLE,
     EXIT_USAGE,
@@ -21,19 +21,19 @@ from pocketllm.cli.theme import (
 
 
 def test_no_color_and_term_dumb_suppress_ansi(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("POCKETLLM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TICO_DATA_DIR", str(tmp_path))
     runner = CliRunner()
 
     res_no_color = runner.invoke(
         cli_app,
         ["--color", "auto", "doctor"],
-        env={"NO_COLOR": "1", "POCKETLLM_DATA_DIR": str(tmp_path)},
+        env={"NO_COLOR": "1", "TICO_DATA_DIR": str(tmp_path)},
     )
     assert res_no_color.exit_code == 0
     assert "\x1b[" not in res_no_color.stdout
 
     res_dumb = runner.invoke(
-        cli_app, ["catalog"], env={"TERM": "dumb", "POCKETLLM_DATA_DIR": str(tmp_path)}
+        cli_app, ["catalog"], env={"TERM": "dumb", "TICO_DATA_DIR": str(tmp_path)}
     )
     assert res_dumb.exit_code == 0
     assert "\x1b[" not in res_dumb.stdout
@@ -42,11 +42,11 @@ def test_no_color_and_term_dumb_suppress_ansi(tmp_path: Path, monkeypatch) -> No
 
 
 def test_machine_readable_json_modes(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("POCKETLLM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TICO_DATA_DIR", str(tmp_path))
     runner = CliRunner()
 
     ver = json.loads(runner.invoke(cli_app, ["version", "--json"]).stdout)
-    assert ver["name"] == "pocketllm"
+    assert ver["name"] == "tico"
 
     doc = json.loads(runner.invoke(cli_app, ["doctor", "--json"]).stdout)
     assert "hardware" in doc and "recommended" in doc
@@ -67,14 +67,14 @@ def test_machine_readable_json_modes(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_errors_go_to_stderr_with_distinct_exit_codes(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("POCKETLLM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TICO_DATA_DIR", str(tmp_path))
     runner = CliRunner()
 
     # Usage error (unknown model ID) -> EXIT_USAGE (2)
     r_usage = runner.invoke(cli_app, ["pull", "modelo-inexistente-xyz"])
     assert r_usage.exit_code == EXIT_USAGE
     assert r_usage.stdout == ""
-    assert "pocketllm catalog" in r_usage.stderr
+    assert "tico catalog" in r_usage.stderr
 
     # Not found error -> EXIT_NOT_FOUND (3)
     r_nf = runner.invoke(cli_app, ["rag", "add", str(tmp_path / "arquivo_fantasma.md")])
@@ -89,7 +89,7 @@ def test_errors_go_to_stderr_with_distinct_exit_codes(tmp_path: Path, monkeypatc
     )
     assert r_unavail.exit_code == EXIT_UNAVAILABLE
     assert r_unavail.stdout == ""
-    assert "pocketllm serve" in r_unavail.stderr
+    assert "tico serve" in r_unavail.stderr
 
 
 def test_width_responsiveness_40_80_120_and_unicode_safety() -> None:
@@ -165,7 +165,7 @@ def test_flow_block_uses_margin_marker_not_borders() -> None:
 
 
 def test_status_line_stays_on_a_single_line_at_every_width() -> None:
-    from pocketllm.cli.chat_ui import ChatSessionState, print_status_line
+    from tico_llm.cli.chat_ui import ChatSessionState, print_status_line
 
     for width in (40, 80, 120):
         ctx, buf_out, _ = _tty_ctx(width)
@@ -187,7 +187,7 @@ def test_error_surface_is_inline_and_indented_on_stderr() -> None:
         "Daemon Indisponivel",
         "Sem resposta em http://127.0.0.1:8000.",
         details=["Modo atual: auto"],
-        fix="Execute `pocketllm serve` em outro terminal para inspecionar logs.",
+        fix="Execute `tico serve` em outro terminal para inspecionar logs.",
     )
     rendered = buf_err.getvalue()
 
@@ -203,7 +203,7 @@ def test_error_surface_is_inline_and_indented_on_stderr() -> None:
 def test_slash_and_path_completion() -> None:
     from prompt_toolkit.document import Document
 
-    from pocketllm.cli.chat_ui import SLASH_COMMANDS, _ChatCompleter
+    from tico_llm.cli.chat_ui import SLASH_COMMANDS, _ChatCompleter
 
     completer = _ChatCompleter()
     slash = [c.text for c in completer.get_completions(Document("/mo", 3), None)]
@@ -215,7 +215,7 @@ def test_slash_and_path_completion() -> None:
 
 
 def test_help_renders_without_box_art() -> None:
-    from pocketllm.cli.chat_ui import _print_slash_help
+    from tico_llm.cli.chat_ui import _print_slash_help
 
     ctx, buf_out, _ = _tty_ctx()
     _print_slash_help(ctx)
@@ -228,14 +228,14 @@ def test_help_renders_without_box_art() -> None:
 
 def test_commands_render_without_box_art_on_a_terminal(tmp_path: Path, monkeypatch) -> None:
     """catalog/doctor must speak the same flow language as the chat session."""
-    import pocketllm.cli.theme as theme_mod
+    import tico_llm.cli.theme as theme_mod
 
-    monkeypatch.setenv("POCKETLLM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TICO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(theme_mod, "is_stream_tty", lambda stream: True)
 
     runner = CliRunner()
     for args in (["catalog"], ["doctor"]):
-        res = runner.invoke(cli_app, args, env={"POCKETLLM_DATA_DIR": str(tmp_path)})
+        res = runner.invoke(cli_app, args, env={"TICO_DATA_DIR": str(tmp_path)})
         assert res.exit_code == 0, res.stdout
         for box_char in ("┌", "┐", "└", "┘", "├", "│"):
             assert box_char not in res.stdout, f"{args} still draws {box_char}"
@@ -243,9 +243,9 @@ def test_commands_render_without_box_art_on_a_terminal(tmp_path: Path, monkeypat
 
 def test_wizard_steps_use_flow_markers() -> None:
     ctx, buf_out, _ = _tty_ctx()
-    ctx.step_open("pocketllm setup")
+    ctx.step_open("tico setup")
     ctx.step_info("Hardware detectado", "AMD Ryzen 7 (cuda)")
-    ctx.step_done("Pronto!", next_steps=["pocketllm chat"])
+    ctx.step_done("Pronto!", next_steps=["tico chat"])
     rendered = buf_out.getvalue()
 
     assert ctx.sym.spark in rendered
@@ -290,7 +290,7 @@ def test_rendered_output_has_no_trailing_padding() -> None:
 
 
 def test_status_line_drops_fields_instead_of_truncating() -> None:
-    from pocketllm.cli.chat_ui import ChatSessionState, print_status_line
+    from tico_llm.cli.chat_ui import ChatSessionState, print_status_line
 
     def strip_at(width: int) -> str:
         ctx, buf_out, _ = _tty_ctx(width)
@@ -319,7 +319,7 @@ def test_status_line_drops_fields_instead_of_truncating() -> None:
 
 
 def test_context_meter_warns_before_the_window_fills() -> None:
-    from pocketllm.cli.chat_ui import ChatSessionState, _context_field
+    from tico_llm.cli.chat_ui import ChatSessionState, _context_field
 
     ctx, _, _ = _tty_ctx()
     state = ChatSessionState(url="x", ctx_limit=8192)
@@ -341,7 +341,7 @@ def test_slash_commands_survive_an_error_payload() -> None:
     """A daemon error returns a dict where a list is expected — never traceback."""
     import httpx
 
-    from pocketllm.cli.chat_ui import ChatSessionState, handle_slash_command
+    from tico_llm.cli.chat_ui import ChatSessionState, handle_slash_command
 
     class _Resp:
         @staticmethod
@@ -367,7 +367,7 @@ def test_markers_are_never_emoji_width() -> None:
     wcwidth reports 1 for them, so the only reliable guard is to keep the flow
     markers inside Block Elements and plain punctuation.
     """
-    from pocketllm.cli.theme import UNICODE_SYMBOLS
+    from tico_llm.cli.theme import UNICODE_SYMBOLS
 
     # Codepoints with Emoji_Presentation=Yes that are tempting as markers
     forbidden = {"\u23fa", "\u2b55", "\u26ab", "\u26aa", "\u2705", "\u274c", "\u2b1b"}
@@ -387,7 +387,7 @@ def test_telemetry_only_appears_when_it_says_something_new() -> None:
     """The status line already names the engine; repeating it every turn is noise."""
     import re
 
-    source = Path("pocketllm/cli/chat_ui.py").read_text(encoding="utf-8")
+    source = Path("tico_llm/cli/chat_ui.py").read_text(encoding="utf-8")
     block = source[source.index("notable = ("):source.index("if notable:")]
     for condition in ("ctx.verbose", "fallback", "interrupted", 'provider != "local"'):
         assert condition in block, f"{condition} should make a turn worth reporting"
@@ -397,7 +397,7 @@ def test_telemetry_only_appears_when_it_says_something_new() -> None:
 def test_welcome_header_is_one_line_and_does_not_repeat_the_status_line() -> None:
     """The composer redraws the status line on every keystroke; repeating it
     a few rows above is the duplication users notice first."""
-    from pocketllm.cli import chat_ui as cu
+    from tico_llm.cli import chat_ui as cu
 
     ctx, buf_out, _ = _tty_ctx()
     state = cu.ChatSessionState(url="http://127.0.0.1:19998", model="auto")
@@ -407,7 +407,7 @@ def test_welcome_header_is_one_line_and_does_not_repeat_the_status_line() -> Non
     rendered = buf_out.getvalue()
     lines = [line for line in rendered.splitlines() if line.strip()]
     assert len(lines) == 1, lines
-    assert "PocketLLM" in rendered and "/help" in rendered
+    assert "Tico" in rendered and "/help" in rendered
     assert "modo" not in rendered, "the status line belongs to the composer"
     for box_char in ("┌", "└", "│"):
         assert box_char not in rendered

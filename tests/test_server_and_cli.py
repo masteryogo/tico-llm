@@ -9,18 +9,18 @@ from typing import Any
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from pocketllm.cli.main import app as cli_app
-from pocketllm.core.config import PocketLLMSettings
-from pocketllm.core.hardware import detect_hardware
-from pocketllm.core.local_runtime import RuntimeStatus
-from pocketllm.core.rag import LocalRAGEngine
-from pocketllm.core.router import HybridRouter
-from pocketllm.core.server import create_app
-from pocketllm.core.storage import PocketStorage
+from tico_llm.cli.main import app as cli_app
+from tico_llm.core.config import TicoSettings
+from tico_llm.core.hardware import detect_hardware
+from tico_llm.core.local_runtime import RuntimeStatus
+from tico_llm.core.rag import LocalRAGEngine
+from tico_llm.core.router import HybridRouter
+from tico_llm.core.server import create_app
+from tico_llm.core.storage import PocketStorage
 
 
 class StubLocalRuntime:
-    def __init__(self, settings: PocketLLMSettings) -> None:
+    def __init__(self, settings: TicoSettings) -> None:
         self.settings = settings
         self.is_ready = True
         self.active_model_id = "qwen2.5-3b-q4"
@@ -61,7 +61,7 @@ class StubLocalRuntime:
 
 
 def _build_test_client(tmp_path: Path) -> TestClient:
-    settings = PocketLLMSettings(data_dir=tmp_path, routing_mode="local")
+    settings = TicoSettings(data_dir=tmp_path, routing_mode="local")
     settings.ensure_dirs()
     hw = detect_hardware()
     runtime = StubLocalRuntime(settings)
@@ -102,7 +102,7 @@ def test_daemon_chat_rag_and_streaming_persistence(tmp_path: Path) -> None:
             json={
                 "title": "arquitetura.md",
                 "source": "note://arch",
-                "text": "O daemon PocketLLM roda na porta 8000 com API compativel com OpenAI.",
+                "text": "O daemon Tico roda na porta 8000 com API compativel com OpenAI.",
             },
         )
         assert ingest.status_code == 200
@@ -122,9 +122,9 @@ def test_daemon_chat_rag_and_streaming_persistence(tmp_path: Path) -> None:
             },
         )
         assert resp.status_code == 200
-        assert resp.headers["X-PocketLLM-Provider"] == "local"
+        assert resp.headers["X-Tico-Provider"] == "local"
         data = resp.json()
-        assert data["pocketllm"]["provider"] == "local"
+        assert data["tico"]["provider"] == "local"
         assert len(data["rag_sources"]) == 1
 
         # Streaming chat also persists messages
@@ -139,10 +139,10 @@ def test_daemon_chat_rag_and_streaming_persistence(tmp_path: Path) -> None:
             },
         ) as sresp:
             assert sresp.status_code == 200
-            assert sresp.headers["X-PocketLLM-Provider"] == "local"
+            assert sresp.headers["X-Tico-Provider"] == "local"
             body_text = "".join(sresp.iter_text())
             assert "streaming!" in body_text
-            assert '"pocketllm"' in body_text
+            assert '"tico"' in body_text
 
         msgs = client.get(f"/api/conversations/{conv_id}/messages").json()
         assert len(msgs) == 4
@@ -161,7 +161,7 @@ def test_daemon_config_masks_keys(tmp_path: Path) -> None:
 
 
 def test_cli_doctor_catalog_and_rag_commands(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("POCKETLLM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TICO_DATA_DIR", str(tmp_path))
     runner = CliRunner()
 
     res_ver = runner.invoke(cli_app, ["version"])
@@ -177,7 +177,7 @@ def test_cli_doctor_catalog_and_rag_commands(tmp_path: Path, monkeypatch) -> Non
     assert "qwen2.5" in res_cat.stdout
 
     sample = tmp_path / "nota.txt"
-    sample.write_text("PocketLLM usa SQLite FTS5 para busca BM25 offline.", encoding="utf-8")
+    sample.write_text("Tico usa SQLite FTS5 para busca BM25 offline.", encoding="utf-8")
     res_add = runner.invoke(cli_app, ["rag", "add", str(sample)])
     assert res_add.exit_code == 0
 

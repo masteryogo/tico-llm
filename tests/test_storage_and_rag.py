@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from pocketllm.core.rag import LocalRAGEngine, augment_messages_with_rag, chunk_text
-from pocketllm.core.storage import PocketStorage
+from tico_llm.core.rag import LocalRAGEngine, augment_messages_with_rag, chunk_text
+from tico_llm.core.storage import PocketStorage
 
 
 class FakeEmbeddingRuntime:

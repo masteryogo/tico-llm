@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from pocketllm.core.catalog import (
+from tico_llm.core.catalog import (
     estimate_kv_cache_gb,
     get_model,
     plan_for_model,
     recommend_model,
 )
-from pocketllm.core.hardware import (
+from tico_llm.core.hardware import (
     GPUInfo,
     HardwareProfile,
     choose_best_backend,

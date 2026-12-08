@@ -15,6 +15,33 @@ import {
 } from "./api";
 import { MarkdownProse } from "./markdown";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
+import ticoLogo from "./assets/tico-logo.png";
+import {
+  AutoRouteIcon,
+  BookSearchIcon,
+  ChatIcon,
+  CloudIcon,
+  CpuIcon,
+  DocsIcon,
+  DownloadIcon,
+  FolderPlusIcon,
+  GaugeIcon,
+  KeyIcon,
+  MoonIcon,
+  NotePlusIcon,
+  OfflineIcon,
+  PanelLeftIcon,
+  PlayIcon,
+  PlusIcon,
+  PowerOffIcon,
+  PromptSparkIcon,
+  ProvidersIcon,
+  RefreshIcon,
+  SearchIcon,
+  SendIcon,
+  SunIcon,
+  TrashIcon,
+} from "./icons";
 
 type Tab = "chat" | "models" | "rag" | "providers";
 type ThemeMode = "light" | "dark";
@@ -39,57 +66,24 @@ function readInitialTheme(): ThemeMode {
   return "light";
 }
 
+function readInitialRailCollapsed(): boolean {
+  try {
+    return localStorage.getItem("tico-rail") === "collapsed";
+  } catch {
+    return false;
+  }
+}
+
 /** Display name for a routing provider, falling back to the raw id. */
 function formatProviderName(copy: UiCopy, raw?: string | null): string {
   if (!raw) return copy.connectingEngine;
   return copy.providersMap[raw] ?? raw;
 }
 
-function TrashIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M3.5 4.5h9M6 4.5V3a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v1.5m-5 0 .5 8.5a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5l.5-8.5"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function SunIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.35" />
-      <path
-        d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function MoonIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M13.2 10.1A5.5 5.5 0 0 1 5.9 2.8a5.5 5.5 0 1 0 7.3 7.3Z"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(readInitialRailCollapsed);
   const copy = MESSAGES[locale];
   const [tab, setTab] = useState<Tab>("chat");
   const [status, setStatus] = useState<DaemonStatus | null>(null);
@@ -203,9 +197,17 @@ export default function App() {
     }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#161b22" : "#eef1f4");
+      meta.setAttribute("content", theme === "dark" ? "#111419" : "#eceff3");
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("tico-rail", railCollapsed ? "collapsed" : "expanded");
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [railCollapsed]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -432,7 +434,10 @@ export default function App() {
   // Swap-Safety Gauge geometry
   const ramTotal = status?.hardware.ram_total_gb ?? 8;
   const safeCeiling = status?.hardware.safe_ram_budget_gb ?? 5.5;
-  const reservePct = Math.max(10, Math.min(55, ((ramTotal - safeCeiling) / ramTotal) * 100));
+  const reservePct = Math.max(
+    10,
+    Math.min(55, ((ramTotal - safeCeiling) / ramTotal) * 100)
+  );
   const activeRssGb = localReady ? (status?.local_runtime.rss_mb ?? 0) / 1024 : 0;
   const plannedRamGb = status?.recommended.estimated_ram_gb ?? 0;
   const usablePct = 100 - reservePct;
@@ -440,21 +445,30 @@ export default function App() {
   const plannedFillPct = Math.min(usablePct, (plannedRamGb / ramTotal) * 100);
 
   return (
-    <div className="shell">
-      <aside className="rail">
+    <div className={`shell ${railCollapsed ? "rail-collapsed" : ""}`}>
+      <aside className="rail" id="tico-rail">
         <div className="rail-top">
-          <h1 className="brand-mark">Tico</h1>
+          <h1 className="brand-mark">
+            <img className="brand-logo" src={ticoLogo} alt="Tico" />
+          </h1>
           <div className="rail-top-actions">
-            <span className="daemon-indicator" title={getDaemonUrl()}>
-              <span
-                className={`status-dot ${status ? "status-dot-online" : "status-dot-offline"}`}
-              />
-              {status ? `v${status.version}` : "offline"}
-            </span>
+            <button
+              type="button"
+              className="theme-toggle rail-toggle"
+              aria-label={railCollapsed ? copy.nav.expand : copy.nav.collapse}
+              aria-expanded={!railCollapsed}
+              aria-controls="tico-rail"
+              title={railCollapsed ? copy.nav.expand : copy.nav.collapse}
+              onClick={() => setRailCollapsed((prev) => !prev)}
+            >
+              <PanelLeftIcon />
+            </button>
             <button
               type="button"
               className="theme-toggle"
-              aria-label={theme === "dark" ? copy.topbar.switchToLight : copy.topbar.switchToDark}
+              aria-label={
+                theme === "dark" ? copy.topbar.switchToLight : copy.topbar.switchToDark
+              }
               title={theme === "dark" ? copy.topbar.lightTitle : copy.topbar.darkTitle}
               onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
             >
@@ -476,33 +490,53 @@ export default function App() {
           <button
             type="button"
             className={`rail-tab ${tab === "chat" ? "rail-tab-active" : ""}`}
+            title={copy.nav.chat}
+            aria-current={tab === "chat" ? "page" : undefined}
             onClick={() => setTab("chat")}
           >
-            <span>{copy.nav.chat}</span>
+            <span className="rail-tab-icon">
+              <ChatIcon />
+            </span>
+            <span className="rail-tab-label">{copy.nav.chat}</span>
             <span className="rail-count">{conversations.length}</span>
           </button>
           <button
             type="button"
             className={`rail-tab ${tab === "models" ? "rail-tab-active" : ""}`}
+            title={copy.nav.models}
+            aria-current={tab === "models" ? "page" : undefined}
             onClick={() => setTab("models")}
           >
-            <span>{copy.nav.models}</span>
+            <span className="rail-tab-icon">
+              <CpuIcon />
+            </span>
+            <span className="rail-tab-label">{copy.nav.models}</span>
             <span className="rail-count">{chatCatalog.length}</span>
           </button>
           <button
             type="button"
             className={`rail-tab ${tab === "rag" ? "rail-tab-active" : ""}`}
+            title={copy.nav.rag}
+            aria-current={tab === "rag" ? "page" : undefined}
             onClick={() => setTab("rag")}
           >
-            <span>{copy.nav.rag}</span>
+            <span className="rail-tab-icon">
+              <DocsIcon />
+            </span>
+            <span className="rail-tab-label">{copy.nav.rag}</span>
             <span className="rail-count">{documents.length}</span>
           </button>
           <button
             type="button"
             className={`rail-tab ${tab === "providers" ? "rail-tab-active" : ""}`}
+            title={copy.nav.providers}
+            aria-current={tab === "providers" ? "page" : undefined}
             onClick={() => setTab("providers")}
           >
-            <span>{copy.nav.providers}</span>
+            <span className="rail-tab-icon">
+              <ProvidersIcon />
+            </span>
+            <span className="rail-tab-label">{copy.nav.providers}</span>
             <span className="rail-count">{configuredCloudCount}/3</span>
           </button>
         </nav>
@@ -510,8 +544,13 @@ export default function App() {
         <div className="rail-history-wrap">
           <div className="rail-section-bar">
             <span className="rail-section-title">{copy.history.title}</span>
-            <button type="button" className="new-conv-btn" onClick={createNewConversation}>
-              + Nova conversa
+            <button
+              type="button"
+              className="new-conv-btn"
+              onClick={createNewConversation}
+            >
+              <PlusIcon />
+              {copy.history.defaultTitle}
             </button>
           </div>
 
@@ -547,7 +586,10 @@ export default function App() {
 
         <section className="swap-meter" aria-label={copy.meter.ariaLabel}>
           <div className="meter-header">
-            <span className="meter-title">{copy.meter.title}</span>
+            <span className="meter-title">
+              <GaugeIcon />
+              {copy.meter.title}
+            </span>
             <span className="meter-backend">
               {status ? status.hardware.best_backend : copy.meter.noReading}
             </span>
@@ -573,7 +615,10 @@ export default function App() {
             {localReady ? (
               <div className="meter-fill-active" style={{ width: `${activeFillPct}%` }} />
             ) : (
-              <div className="meter-fill-planned" style={{ width: `${plannedFillPct}%` }} />
+              <div
+                className="meter-fill-planned"
+                style={{ width: `${plannedFillPct}%` }}
+              />
             )}
             <div className="meter-reserve-zone" style={{ width: `${reservePct}%` }} />
           </div>
@@ -593,6 +638,7 @@ export default function App() {
             disabled={!status || busyLocal}
             onClick={() => toggleLocalRuntime()}
           >
+            {localReady ? <PowerOffIcon /> : <PlayIcon />}
             {busyLocal
               ? copy.meter.preparing
               : localReady
@@ -604,7 +650,11 @@ export default function App() {
 
       <main className="workspace">
         <header className="instrument-bar">
-          <div className="route-switch" role="group" aria-label={copy.topbar.routeGroupAria}>
+          <div
+            className="route-switch"
+            role="group"
+            aria-label={copy.topbar.routeGroupAria}
+          >
             {(["local", "auto", "cloud_free"] as RoutingMode[]).map((m) => {
               const active = mode === m;
               return (
@@ -615,7 +665,13 @@ export default function App() {
                   aria-pressed={active}
                   onClick={() => changeMode(m)}
                 >
-                  {active && <span className="route-pip" />}
+                  {m === "local" ? (
+                    <OfflineIcon />
+                  ) : m === "auto" ? (
+                    <AutoRouteIcon />
+                  ) : (
+                    <CloudIcon />
+                  )}
                   {copy.topbar.modes[m]}
                 </button>
               );
@@ -629,6 +685,9 @@ export default function App() {
             className="doc-switch"
             onClick={() => setUseRag((v) => !v)}
           >
+            <span className="doc-switch-icon">
+              <BookSearchIcon />
+            </span>
             <span>Consultar documentos ({documents.length})</span>
             <span className={`switch-track ${useRag ? "switch-track-on" : ""}`}>
               <span className="switch-thumb" />
@@ -645,6 +704,7 @@ export default function App() {
                   <span>{bootstrap.detail}</span>
                 </div>
                 <button type="button" className="action-btn" onClick={retryBootstrap}>
+                  <RefreshIcon />
                   Tentar novamente
                 </button>
               </div>
@@ -653,6 +713,7 @@ export default function App() {
                 <div className="fault-banner" role="alert">
                   <span>{error}</span>
                   <button type="button" className="action-btn" onClick={refreshAll}>
+                    <RefreshIcon />
                     Tentar novamente
                   </button>
                 </div>
@@ -664,31 +725,24 @@ export default function App() {
                 {messages.length === 0 ? (
                   <div className="briefing">
                     <h2 className="briefing-heading">{copy.briefing.heading}</h2>
-                    <p className="briefing-copy">
-                      {status
-                        ? copy.briefing.connected(
-                            status.hardware.cpu_brand,
-                            status.hardware.safe_ram_budget_gb.toFixed(1)
-                          )
-                        : copy.briefing.disconnected}
-                    </p>
 
                     <div className="starter-list">
-                      {copy.briefing
-                        .starters(copy.topbar.modes[mode], documents.length)
-                        .map((starter) => (
-                          <button
-                            key={starter.prompt}
-                            type="button"
-                            className="starter-row"
-                            onClick={() =>
-                              applyStarterPrompt(starter.prompt, starter.enableDocs)
-                            }
-                          >
-                            <span>{starter.label}</span>
-                            <span className="starter-tag">{starter.tag}</span>
-                          </button>
-                        ))}
+                      {copy.briefing.starters(copy.topbar.modes[mode]).map((starter) => (
+                        <button
+                          key={starter.prompt}
+                          type="button"
+                          className="starter-row"
+                          onClick={() =>
+                            applyStarterPrompt(starter.prompt, starter.enableDocs)
+                          }
+                        >
+                          <span className="starter-icon">
+                            <PromptSparkIcon />
+                          </span>
+                          <span className="starter-label">{starter.label}</span>
+                          <span className="starter-tag">{starter.tag}</span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 ) : (
@@ -704,17 +758,25 @@ export default function App() {
                             <span className="provenance-engine">
                               <span
                                 className={
-                                  m.provider === "local" ? "engine-pip-local" : "engine-pip-cloud"
+                                  m.provider === "local"
+                                    ? "engine-pip-local"
+                                    : "engine-pip-cloud"
                                 }
                               />
                               {formatProviderName(copy, m.provider)}
                             </span>
-                            {m.model && <span className="provenance-mono">{m.model}</span>}
+                            {m.model && (
+                              <span className="provenance-mono">{m.model}</span>
+                            )}
                             {m.latency_ms ? (
-                              <span className="provenance-mono">{m.latency_ms.toFixed(0)} ms</span>
+                              <span className="provenance-mono">
+                                {m.latency_ms.toFixed(0)} ms
+                              </span>
                             ) : null}
                             {m.fallback_used && (
-                              <span className="fallback-flag">{copy.chat.fallback429}</span>
+                              <span className="fallback-flag">
+                                {copy.chat.fallback429}
+                              </span>
                             )}
                           </div>
 
@@ -736,8 +798,10 @@ export default function App() {
                                         {s.title} (trecho {s.chunk_index + 1})
                                       </span>
                                       <span className="provenance-mono">
-                                        {s.method === "hybrid" ? copy.chat.hybridMethod : copy.chat.bm25Method} (
-                                        {s.score})
+                                        {s.method === "hybrid"
+                                          ? copy.chat.hybridMethod
+                                          : copy.chat.bm25Method}{" "}
+                                        ({s.score})
                                       </span>
                                     </div>
                                     <div className="source-excerpt-text">
@@ -789,7 +853,9 @@ export default function App() {
                           <div className="cell-title">
                             {item.model.display_name}
                             {item.recommended && (
-                              <span className="tag tag-recommended">{copy.modelsView.recommended}</span>
+                              <span className="tag tag-recommended">
+                                {copy.modelsView.recommended}
+                              </span>
                             )}
                           </div>
                           <div className="cell-note">{item.model.notes}</div>
@@ -809,7 +875,9 @@ export default function App() {
                           <span
                             className={`tag ${item.plan.fits_safely ? "tag-safe" : "tag-risk"}`}
                           >
-                            {item.plan.fits_safely ? copy.modelsView.safe : copy.modelsView.swapRisk}
+                            {item.plan.fits_safely
+                              ? copy.modelsView.safe
+                              : copy.modelsView.swapRisk}
                           </span>
                           <div className="cell-mono-sub">
                             est. {item.plan.estimated_total_gb.toFixed(2)} GB
@@ -819,7 +887,9 @@ export default function App() {
                         <div className="cell-action">
                           {item.model.role === "embedding" ? (
                             <span className="tag tag-neutral">
-                              {item.downloaded ? copy.modelsView.embeddingsReady : copy.modelsView.onDemand}
+                              {item.downloaded
+                                ? copy.modelsView.embeddingsReady
+                                : copy.modelsView.onDemand}
                             </span>
                           ) : isRunning ? (
                             <button
@@ -828,6 +898,7 @@ export default function App() {
                               disabled={busyLocal}
                               onClick={() => toggleLocalRuntime()}
                             >
+                              <PowerOffIcon />
                               Descarregar
                             </button>
                           ) : (
@@ -837,7 +908,10 @@ export default function App() {
                               disabled={busyLocal}
                               onClick={() => toggleLocalRuntime(item.model.id)}
                             >
-                              {item.downloaded ? copy.modelsView.loadInMemory : copy.modelsView.downloadAndLoad}
+                              {item.downloaded ? <PlayIcon /> : <DownloadIcon />}
+                              {item.downloaded
+                                ? copy.modelsView.loadInMemory
+                                : copy.modelsView.downloadAndLoad}
                             </button>
                           )}
                         </div>
@@ -871,6 +945,7 @@ export default function App() {
                         className="action-btn action-btn-primary"
                         onClick={handleIngestPath}
                       >
+                        <FolderPlusIcon />
                         Indexar caminho
                       </button>
                     </div>
@@ -888,7 +963,12 @@ export default function App() {
                           if (e.key === "Enter") handleSearchRag();
                         }}
                       />
-                      <button type="button" className="action-btn" onClick={handleSearchRag}>
+                      <button
+                        type="button"
+                        className="action-btn"
+                        onClick={handleSearchRag}
+                      >
+                        <SearchIcon />
                         Buscar
                       </button>
                     </div>
@@ -905,7 +985,9 @@ export default function App() {
                                 {h.method} ({h.score})
                               </span>
                             </div>
-                            <div className="source-excerpt-text">{h.content.slice(0, 220)}</div>
+                            <div className="source-excerpt-text">
+                              {h.content.slice(0, 220)}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -934,9 +1016,12 @@ export default function App() {
                         className="action-btn action-btn-primary"
                         onClick={handleIngestNote}
                       >
+                        <NotePlusIcon />
                         Salvar nota
                       </button>
-                      {ragFeedback && <span className="feedback-note">{ragFeedback}</span>}
+                      {ragFeedback && (
+                        <span className="feedback-note">{ragFeedback}</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -951,7 +1036,8 @@ export default function App() {
                   {documents.length === 0 ? (
                     <div className="ledger-row">
                       <span className="cell-note">
-                        Nenhum documento indexado. Adicione um caminho ou salve uma nota acima.
+                        Nenhum documento indexado. Adicione um caminho ou salve uma nota
+                        acima.
                       </span>
                     </div>
                   ) : (
@@ -973,6 +1059,7 @@ export default function App() {
                               await refreshAll();
                             }}
                           >
+                            <TrashIcon />
                             Remover
                           </button>
                         </div>
@@ -987,9 +1074,7 @@ export default function App() {
               <>
                 <div className="view-header">
                   <h2 className="view-title">{copy.providersView.title}</h2>
-                  <p className="view-subtitle">
-                    {copy.providersView.subtitle}
-                  </p>
+                  <p className="view-subtitle">{copy.providersView.subtitle}</p>
                 </div>
 
                 <div className="ledger">
@@ -1010,13 +1095,19 @@ export default function App() {
                             Em pausa ({p.cooldown_remaining_s.toFixed(0)}s)
                           </span>
                         ) : p.available ? (
-                          <span className="tag tag-safe">{copy.providersView.available}</span>
+                          <span className="tag tag-safe">
+                            {copy.providersView.available}
+                          </span>
                         ) : p.configured ? (
                           <span className="tag tag-neutral">
-                            {p.name === "local" ? copy.providersView.stopped : (p.last_error ?? copy.providersView.unavailable)}
+                            {p.name === "local"
+                              ? copy.providersView.stopped
+                              : (p.last_error ?? copy.providersView.unavailable)}
                           </span>
                         ) : (
-                          <span className="tag tag-neutral">{copy.providersView.noKey}</span>
+                          <span className="tag tag-neutral">
+                            {copy.providersView.noKey}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1031,7 +1122,9 @@ export default function App() {
                     <span className="field-label">
                       <span>{copy.providersMap.groq}</span>
                       <span className="field-state">
-                        {status?.config.groq_configured ? copy.providersView.configured : copy.providersView.notConfigured}
+                        {status?.config.groq_configured
+                          ? copy.providersView.configured
+                          : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1047,7 +1140,9 @@ export default function App() {
                     <span className="field-label">
                       <span>{copy.providersMap.gemini}</span>
                       <span className="field-state">
-                        {status?.config.gemini_configured ? copy.providersView.configured : copy.providersView.notConfigured}
+                        {status?.config.gemini_configured
+                          ? copy.providersView.configured
+                          : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1063,7 +1158,9 @@ export default function App() {
                     <span className="field-label">
                       <span>{copy.providersView.openrouterLabel}</span>
                       <span className="field-state">
-                        {status?.config.openrouter_configured ? copy.providersView.configured : copy.providersView.notConfigured}
+                        {status?.config.openrouter_configured
+                          ? copy.providersView.configured
+                          : copy.providersView.notConfigured}
                       </span>
                     </span>
                     <input
@@ -1081,9 +1178,12 @@ export default function App() {
                       className="action-btn action-btn-primary"
                       onClick={handleSaveKeys}
                     >
+                      <KeyIcon />
                       Salvar chaves
                     </button>
-                    {keysFeedback && <span className="feedback-note">{keysFeedback}</span>}
+                    {keysFeedback && (
+                      <span className="feedback-note">{keysFeedback}</span>
+                    )}
                   </div>
                 </div>
               </>
@@ -1116,11 +1216,14 @@ export default function App() {
                 </span>
                 <button
                   type="button"
-                  className="action-btn action-btn-primary"
+                  className="send-btn"
+                  aria-label={sending ? copy.composer.sending : copy.composer.send}
+                  title={sending ? copy.composer.sending : copy.composer.send}
+                  aria-busy={sending}
                   disabled={sending || !input.trim()}
                   onClick={handleSend}
                 >
-                  {sending ? copy.composer.sending : copy.composer.send}
+                  <SendIcon />
                 </button>
               </div>
             </div>

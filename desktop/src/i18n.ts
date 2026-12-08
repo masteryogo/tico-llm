@@ -33,6 +33,8 @@ export interface UiCopy {
     models: string;
     rag: string;
     providers: string;
+    collapse: string;
+    expand: string;
   };
   history: {
     title: string;
@@ -76,9 +78,7 @@ export interface UiCopy {
   };
   briefing: {
     heading: string;
-    connected: (cpu: string, safeGb: string) => string;
-    disconnected: string;
-    starters: (modeLabel: string, docCount: number) => StarterItem[];
+    starters: (modeLabel: string) => StarterItem[];
   };
   chat: {
     fallback429: string;
@@ -177,6 +177,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       models: "Modelos locais",
       rag: "Documentos",
       providers: "Provedores",
+      collapse: "Recolher barra lateral",
+      expand: "Expandir barra lateral",
     },
     history: {
       title: "Histórico",
@@ -230,30 +232,25 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       retry: "Tentar novamente",
     },
     briefing: {
-      heading:
-        "Execução local dimensionada para a memória disponível, com contingência transparente.",
-      connected: (cpu, safeGb) =>
-        `Esta máquina (${cpu}) mantém ${safeGb} GB livres de risco de swap. Cada resposta informa qual motor processou o pedido e o tempo gasto.`,
-      disconnected:
-        "Conecte o servidor local para inspecionar o orçamento de memória desta máquina e iniciar uma conversa.",
-      starters: (modeLabel, docCount) => [
+      heading: "Como posso ajudar?",
+      starters: (modeLabel) => [
         {
-          label: "Como a quantização do KV cache evita swap em contextos longos?",
+          label: "Escrever uma resposta educada a um e-mail difícil",
           prompt:
-            "Explique de forma objetiva como a quantização do KV cache evita paginação em disco durante contextos longos.",
+            "Me ajude a escrever uma resposta educada e firme a um e-mail que me deixou irritado.",
           tag: modeLabel,
         },
         {
-          label: "Gerar exemplo de busca local com SQLite FTS5 e BM25 em Python",
+          label: "Explicar um assunto complicado em linguagem simples",
           prompt:
-            "Escreva uma função em Python sem dependências externas para buscar trechos relevantes com SQLite FTS5 e ranking BM25.",
-          tag: "código",
+            "Explique um conceito complicado com uma analogia do dia a dia, sem usar jargão.",
+          tag: "explicar",
         },
         {
-          label: `Resumir documentos indexados com citação dos trechos (${docCount} no índice)`,
+          label: "Resumir meus documentos e citar os trechos usados",
           prompt:
-            "Resuma os pontos principais dos meus documentos locais e cite os trechos usados.",
-          tag: "RAG local",
+            "Resuma os pontos principais dos meus documentos e cite os trechos usados.",
+          tag: "documentos",
           enableDocs: true,
         },
       ],
@@ -321,7 +318,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       colChunks: "Trechos",
       colSource: "Origem",
       colAction: "Ação",
-      emptyDocs: "Nenhum documento indexado. Adicione um caminho ou salve uma nota acima.",
+      emptyDocs:
+        "Nenhum documento indexado. Adicione um caminho ou salve uma nota acima.",
       removeBtn: "Remover",
     },
     providersView: {
@@ -360,6 +358,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       models: "Local models",
       rag: "Documents",
       providers: "Providers",
+      collapse: "Collapse sidebar",
+      expand: "Expand sidebar",
     },
     history: {
       title: "History",
@@ -413,30 +413,23 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       retry: "Retry",
     },
     briefing: {
-      heading:
-        "Local inference sized for your available memory, with transparent cloud fallback.",
-      connected: (cpu, safeGb) =>
-        `This machine (${cpu}) keeps ${safeGb} GB of swap-safe headroom. Every reply shows which engine processed the request and its response time.`,
-      disconnected:
-        "Connect the local daemon to inspect this machine's memory budget and start a conversation.",
-      starters: (modeLabel, docCount) => [
+      heading: "How can I help?",
+      starters: (modeLabel) => [
         {
-          label: "How does KV cache quantization prevent disk swap on long contexts?",
-          prompt:
-            "Explain concisely how KV cache quantization prevents disk paging and swap thrashing during long-context inference.",
+          label: "Write a polite reply to a difficult email",
+          prompt: "Help me write a polite but firm reply to an email that made me angry.",
           tag: modeLabel,
         },
         {
-          label: "Write a dependency-free Python function for SQLite FTS5 BM25 search",
+          label: "Explain a complicated topic in plain language",
           prompt:
-            "Write a clean Python function with no external dependencies to retrieve relevant text chunks using SQLite FTS5 and BM25 ranking.",
-          tag: "code",
+            "Explain a complicated concept using an everyday analogy, without jargon.",
+          tag: "explain",
         },
         {
-          label: `Summarize indexed local documents with excerpt citations (${docCount} indexed)`,
-          prompt:
-            "Summarize the key points from my indexed local documents and cite the excerpts used.",
-          tag: "Local RAG",
+          label: "Summarize my documents and quote the passages used",
+          prompt: "Summarize the key points of my documents and quote the passages used.",
+          tag: "documents",
           enableDocs: true,
         },
       ],
@@ -483,11 +476,14 @@ export const MESSAGES: Record<Locale, UiCopy> = {
         "llama3.2-1b-q4": "Ultra-lightweight for 4 GB RAM PCs with a browser open.",
         "qwen2.5-1.5b-q4": "Strong multilingual instruction following on 4 GB RAM PCs.",
         "qwen2.5-3b-q4": "Best quality-to-speed balance for 8 GB RAM laptops.",
-        "gemma3-4b-q4": "Sharp writing and instruction following for 8 GB RAM or 4-6 GB GPUs.",
+        "gemma3-4b-q4":
+          "Sharp writing and instruction following for 8 GB RAM or 4-6 GB GPUs.",
         "qwen2.5-7b-q4": "Sweet-spot general model for 16 GB RAM or 6-8 GB VRAM GPUs.",
-        "qwen2.5-coder-7b-q4": "Specialized coding model for 16 GB RAM or 8 GB VRAM GPUs.",
+        "qwen2.5-coder-7b-q4":
+          "Specialized coding model for 16 GB RAM or 8 GB VRAM GPUs.",
         "qwen2.5-14b-q4": "High capability for 24-32 GB RAM or 12-16 GB VRAM GPUs.",
-        "qwen2.5-32b-q4": "Frontier-class local reasoning for 32-48+ GB RAM or 24 GB VRAM.",
+        "qwen2.5-32b-q4":
+          "Frontier-class local reasoning for 32-48+ GB RAM or 24 GB VRAM.",
         "nomic-embed-text-v1.5-q8":
           "Lightweight embeddings (~150 MB) for hybrid semantic search in local RAG.",
       },
@@ -497,7 +493,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       subtitle:
         "Indexed locally in SQLite FTS5 with BM25 ranking — no full-file cloud uploads and no PyTorch memory overhead.",
       ingestHeading: "Index file or folder",
-      ingestDesc: "Supports Markdown, plain text, source code, and PDFs (when pypdf is installed).",
+      ingestDesc:
+        "Supports Markdown, plain text, source code, and PDFs (when pypdf is installed).",
       ingestPlaceholder: "e.g. C:\\Users\\you\\Documents\\notes",
       ingestBtn: "Index path",
       ingestedFeedback: (n) => `Path indexed (${n} file(s)).`,

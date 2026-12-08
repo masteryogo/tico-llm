@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#eef1f4" />
+    <meta name="theme-color" content="#eceff3" />
     <title>Tico</title>
     <script>
       (function () {
@@ -14,7 +14,7 @@
           var theme = saved === "dark" || saved === "light" ? saved : prefersDark ? "dark" : "light";
           document.documentElement.setAttribute("data-theme", theme);
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", theme === "dark" ? "#161b22" : "#eef1f4");
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#111419" : "#eceff3");
         } catch (_) {}
       })();
     </script>

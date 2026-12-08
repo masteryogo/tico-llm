@@ -1,4 +1,5 @@
 import { Fragment, ReactNode, useState } from "react";
+import { CheckIcon, CopyIcon } from "./icons";
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -18,6 +19,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       <div className="code-block-bar">
         <span>{lang || "código"}</span>
         <button type="button" className="code-copy-btn" onClick={handleCopy}>
+          {copied ? <CheckIcon /> : <CopyIcon />}
           {copied ? "Copiado" : "Copiar"}
         </button>
       </div>
@@ -102,9 +104,7 @@ export function renderInline(text: string, keyPrefix = "in"): ReactNode[] {
   }
 
   if (lastIdx < text.length) {
-    nodes.push(
-      <Fragment key={`${keyPrefix}-end`}>{text.slice(lastIdx)}</Fragment>
-    );
+    nodes.push(<Fragment key={`${keyPrefix}-end`}>{text.slice(lastIdx)}</Fragment>);
   }
 
   return nodes;
@@ -260,7 +260,10 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
             i = nextIdx;
             continue;
           }
-          if ((nextOrd && nextOrd[1].length > baseIndent) || (nextUnord && nextUnord[1].length > baseIndent)) {
+          if (
+            (nextOrd && nextOrd[1].length > baseIndent) ||
+            (nextUnord && nextUnord[1].length > baseIndent)
+          ) {
             i = nextIdx;
             continue;
           }
@@ -375,10 +378,29 @@ export function MarkdownProse({
         switch (block.type) {
           case "heading": {
             const inner = renderInline(block.text, key);
-            if (block.level === 1) return <h2 key={key} className="prose-h1">{inner}</h2>;
-            if (block.level === 2) return <h3 key={key} className="prose-h2">{inner}</h3>;
-            if (block.level === 3) return <h4 key={key} className="prose-h3">{inner}</h4>;
-            return <h5 key={key} className="prose-h4">{inner}</h5>;
+            if (block.level === 1)
+              return (
+                <h2 key={key} className="prose-h1">
+                  {inner}
+                </h2>
+              );
+            if (block.level === 2)
+              return (
+                <h3 key={key} className="prose-h2">
+                  {inner}
+                </h3>
+              );
+            if (block.level === 3)
+              return (
+                <h4 key={key} className="prose-h3">
+                  {inner}
+                </h4>
+              );
+            return (
+              <h5 key={key} className="prose-h4">
+                {inner}
+              </h5>
+            );
           }
 
           case "code":
@@ -415,7 +437,11 @@ export function MarkdownProse({
                       {item.children.length > 0 && (
                         <SubTag
                           start={subIsOrdered ? (item.children[0]?.num ?? 1) : undefined}
-                          className={subIsOrdered ? "prose-ol prose-sublist" : "prose-ul prose-sublist"}
+                          className={
+                            subIsOrdered
+                              ? "prose-ol prose-sublist"
+                              : "prose-ul prose-sublist"
+                          }
                         >
                           {item.children.map((sub, sIdx) => (
                             <li key={`${key}-sub-${iIdx}-${sIdx}`} className="prose-li">

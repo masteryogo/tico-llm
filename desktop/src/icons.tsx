@@ -43,7 +43,15 @@ export function CpuIcon(props: IconProps) {
         stroke="currentColor"
         strokeWidth="1.35"
       />
-      <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" stroke="currentColor" strokeWidth="1.2" />
+      <rect
+        x="6.3"
+        y="6.3"
+        width="3.4"
+        height="3.4"
+        rx="0.6"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
       <path
         d="M6 1.8v2.2M10 1.8v2.2M6 12v2.2M10 12v2.2M1.8 6H4M1.8 10H4M12 6h2.2M12 10h2.2"
         stroke="currentColor"
@@ -148,7 +156,12 @@ export function BookSearchIcon(props: IconProps) {
         strokeLinejoin="round"
       />
       <circle cx="10.4" cy="10.4" r="2.2" stroke="currentColor" strokeWidth="1.35" />
-      <path d="m12.1 12.1 1.65 1.65" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      <path
+        d="m12.1 12.1 1.65 1.65"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
     </BaseIcon>
   );
 }
@@ -341,7 +354,12 @@ export function FolderPlusIcon(props: IconProps) {
         strokeWidth="1.35"
         strokeLinejoin="round"
       />
-      <path d="M8 7.2v3.6M6.2 9h3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      <path
+        d="M8 7.2v3.6M6.2 9h3.6"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
     </BaseIcon>
   );
 }
@@ -350,7 +368,12 @@ export function SearchIcon(props: IconProps) {
   return (
     <BaseIcon size={13.5} {...props}>
       <circle cx="7.2" cy="7.2" r="4.3" stroke="currentColor" strokeWidth="1.4" />
-      <path d="m10.4 10.4 3.1 3.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path
+        d="m10.4 10.4 3.1 3.1"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
     </BaseIcon>
   );
 }
@@ -367,7 +390,12 @@ export function NotePlusIcon(props: IconProps) {
         stroke="currentColor"
         strokeWidth="1.35"
       />
-      <path d="M8 5.8v4.4M5.8 8h4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      <path
+        d="M8 5.8v4.4M5.8 8h4.4"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
     </BaseIcon>
   );
 }
@@ -409,6 +437,23 @@ export function PromptSparkIcon(props: IconProps) {
         strokeWidth="1.25"
         strokeLinejoin="round"
       />
+    </BaseIcon>
+  );
+}
+
+export function PanelLeftIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect
+        x="2.5"
+        y="2.5"
+        width="11"
+        height="11"
+        rx="2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+      />
+      <path d="M6.4 2.5v11" stroke="currentColor" strokeWidth="1.35" />
     </BaseIcon>
   );
 }

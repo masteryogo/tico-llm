@@ -107,3 +107,42 @@ def test_locale_env_var_is_normalized(
 
 def test_default_locale_is_english() -> None:
     assert DEFAULT_LOCALE == "en"
+
+
+def test_rag_instruction_follows_the_active_locale() -> None:
+    """The RAG system prompt is what fixes the answer's language.
+
+    It is the only part of the prompt the user never writes, so a
+    Portuguese-only instruction made every Tico answer Portuguese no matter
+    who was asking. This is the regression guard for that.
+    """
+    from tico_llm.core.rag import RetrievedChunk, augment_messages_with_rag
+
+    chunk = RetrievedChunk(
+        chunk_id=1,
+        document_id=1,
+        source="/notes.md",
+        title="notes.md",
+        chunk_index=0,
+        content="Tico indexes with SQLite FTS5.",
+        score=1.0,
+    )
+
+    set_locale("en")
+    english = augment_messages_with_rag([{"role": "user", "content": "what?"}], [chunk])
+    assert "excerpts below" in english[0]["content"]
+    assert "[Source 1:" in english[0]["content"]
+
+    set_locale("pt-BR")
+    portuguese = augment_messages_with_rag([{"role": "user", "content": "o quê?"}], [chunk])
+    assert "trechos abaixo" in portuguese[0]["content"]
+    assert "[Fonte 1:" in portuguese[0]["content"]
+
+
+def test_core_locale_and_cli_locale_never_drift() -> None:
+    """set_locale must move both, or the daemon answers in the wrong language."""
+    from tico_llm.core.locale import active_locale as core_active
+
+    for locale in ("en", "pt-BR"):
+        set_locale(locale)  # type: ignore[arg-type]
+        assert core_active() == locale

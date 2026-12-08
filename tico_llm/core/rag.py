@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from tico_llm.core.local_runtime import LocalLlamaRuntime
+from tico_llm.core.locale import active_locale
 from tico_llm.core.storage import (
     ChunkMatch,
     DocumentRecord,
@@ -72,7 +73,7 @@ def extract_text_from_file(path: Path) -> str:
             from pypdf import PdfReader  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "Para indexar PDFs, instale o extra leve: pip install 'tico-llm[docs]'"
+                "To index PDFs, install the light extra: pip install 'tico-llm[docs]'"
             ) from exc
         reader = PdfReader(str(path))
         pages = [page.extract_text() or "" for page in reader.pages]
@@ -177,7 +178,7 @@ class LocalRAGEngine:
 
         chunks = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
         if not chunks:
-            raise ValueError("Documento vazio apos extracao de texto.")
+            raise ValueError("Document is empty after text extraction.")
 
         embeddings: list[list[float] | None] | None = None
         embedded = False
@@ -306,6 +307,31 @@ class LocalRAGEngine:
         ]
 
 
+#: What the model is told to do with retrieved chunks, per interface locale.
+#: This also fixes the language it answers in: the instruction is the only part
+#: of the prompt the user never writes, so a Portuguese-only instruction made
+#: every Tico answer Portuguese regardless of who was asking.
+_RAG_INSTRUCTION: dict[str, str] = {
+    "en": (
+        "Use the excerpts below, taken from the user's local documents, to answer "
+        "accurately. Cite the source when you use an excerpt. If the answer is not "
+        "in the documents, say so plainly."
+    ),
+    "pt-BR": (
+        "Use os trechos abaixo, retirados dos documentos locais do usuário, para "
+        "responder com precisão. Cite a fonte quando usar um trecho. Se a resposta "
+        "não estiver nos documentos, diga isso claramente."
+    ),
+}
+
+#: Labels of the citation header, kept beside the instruction so the model is
+#: asked to cite in the same language the header is written in.
+_RAG_SOURCE_LABEL: dict[str, dict[str, str]] = {
+    "en": {"source": "Source", "excerpt": "excerpt"},
+    "pt-BR": {"source": "Fonte", "excerpt": "trecho"},
+}
+
+
 def augment_messages_with_rag(
     messages: list[dict[str, Any]],
     chunks: list[RetrievedChunk],
@@ -314,14 +340,14 @@ def augment_messages_with_rag(
     if not chunks:
         return messages
 
+    labels = _RAG_SOURCE_LABEL[active_locale()]
     context_blocks = [
-        f"[Fonte {i}: {c.title} (trecho {c.chunk_index + 1})]\n{c.content}"
+        f"[{labels['source']} {i}: {c.title} ({labels['excerpt']} {c.chunk_index + 1})]\n"
+        f"{c.content}"
         for i, c in enumerate(chunks, start=1)
     ]
     rag_instruction = (
-        "Use os trechos abaixo dos documentos locais do usuario para responder com precisao. "
-        "Cite a fonte quando usar um trecho. Se a resposta nao estiver nos documentos, "
-        "diga claramente.\n\n" + "\n\n---\n\n".join(context_blocks)
+        _RAG_INSTRUCTION[active_locale()] + "\n\n" + "\n\n---\n\n".join(context_blocks)
     )
 
     updated = [dict(m) for m in messages]

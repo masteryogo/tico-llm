@@ -9,6 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Autostart.** `tico service install | uninstall | status` registers the
+  daemon as a per-user agent: a `systemctl --user` unit on Linux (with
+  `--linger` for true boot start), a LaunchAgent on macOS, and a Task Scheduler
+  task on Windows. `tico setup` offers it at the end, so setup runs once.
+  Autostart launches only the FastAPI daemon; `llama-server` and the weights
+  are still loaded on first use.
+- **Stale process recovery.** A `llama-server` orphaned by an unclean shutdown
+  is detected and killed on the next start, matching a recorded PID against the
+  executable name *and* its location under the data directory, so a recycled
+  PID is never killed by mistake.
+- **Release automation.** Tagging `v*` runs `release.yml`: it refuses a tag that
+  disagrees with the manifests, publishes to PyPI via Trusted Publishing (OIDC,
+  no stored token), and attaches unsigned desktop installers for the three
+  platforms to a draft GitHub Release.
+
+### Fixed
+
+- **Tico answered in Portuguese regardless of locale.** The RAG system prompt
+  was written only in Portuguese, and it is the one part of the prompt the user
+  never writes, so it fixed the answer's language for everyone. The instruction
+  and its citation labels now follow the active locale.
+- **The interactive session ignored `TICO_LANG`.** The command surface was
+  translated but the chat REPL and the Textual TUI were not, so an
+  English-locale user got a mixed-language interface. `render_error` and
+  `render_warning` had their labels hardcoded too, which leaked Portuguese into
+  every command's errors.
+- **The pt-BR catalog was written without diacritics.** All original strings are
+  now spelled correctly.
+
+## [0.1.0] - 2026-12-08
+
+First public release.
+
+### Added
+
+- Local-first OpenAI-compatible daemon, anti-swap hardware planning, hybrid
+  free-cloud router, SQLite FTS5 RAG, Typer CLI with a Textual TUI, and a
+  Tauri v2 + React desktop app.
 - **Daemon authentication.** A non-loopback bind now requires a bearer token.
   The token is generated into `~/.tico/daemon_token` (`0600`) or taken
   from `TICO_AUTH_TOKEN`. `serve --no-auth` is refused on an exposed host.
@@ -72,14 +110,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shell.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
-
-## [0.1.0]
-
-### Added
-
-- Initial release: local-first OpenAI-compatible daemon, anti-swap hardware
-  planning, hybrid free-cloud router, SQLite FTS5 RAG, Typer CLI with Textual
-  TUI, and a Tauri v2 + React desktop app.
 
 [Unreleased]: https://github.com/masteryogo/tico-llm/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.1.0

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import typer
 import uvicorn
 from rich.table import Table
@@ -45,6 +46,17 @@ from tico_llm.core.local_runtime import (
 )
 from tico_llm.core.rag import LocalRAGEngine
 from tico_llm.core.server import create_app
+from tico_llm.core.service import (
+    UnsupportedPlatformError,
+    build_plan,
+    query_status,
+)
+from tico_llm.core.service import (
+    install as install_service,
+)
+from tico_llm.core.service import (
+    uninstall as uninstall_service,
+)
 from tico_llm.core.storage import PocketStorage
 
 app = typer.Typer(
@@ -60,6 +72,13 @@ rag_app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 app.add_typer(rag_app, name="rag")
+
+service_app = typer.Typer(
+    help=t("service.group_help"),
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+)
+app.add_typer(service_app, name="service")
 
 
 def _get_ctx(
@@ -379,6 +398,41 @@ def catalog(
     ui.out.print()
 
 
+
+def _maybe_enable_autostart(ui: CLIContext, choice: bool | None) -> bool:
+    """Offer autostart at the end of `tico setup`.
+
+    ``choice`` is None when the user said nothing: ask, but only on a real
+    terminal. A non-interactive run (CI, a script, a pipe) must never block on
+    a prompt, so silence there means "do not install".
+    """
+    if choice is False:
+        return False
+    if choice is None:
+        if not ui.stdout_tty:
+            return False
+        if not typer.confirm(t("setup.service_prompt"), default=True):
+            return False
+
+    try:
+        plan = build_plan(load_settings())
+    except UnsupportedPlatformError:
+        ui.render_warning(t("service.unsupported_fix"))
+        return False
+
+    failed = next((r for r in install_service(plan) if not r.ok), None)
+    if failed is not None:
+        ui.render_warning(
+            t("service.install_failed_title"),
+            fix=t("service.install_failed_fix"),
+        )
+        return False
+    if plan.platform == "windows":
+        ui.render_warning(t("service.windows_orphan_note"))
+    ui.log_line("service", t("service.installed"))
+    return True
+
+
 @app.command(help=t("setup.help"))
 def setup(
     ctx: typer.Context,
@@ -395,6 +449,11 @@ def setup(
         False,
         "--allow-unverified",
         help=t("setup.allow_unverified_help"),
+    ),
+    service: bool | None = typer.Option(
+        None,
+        "--service/--no-service",
+        help=t("setup.service_help"),
     ),
 ) -> None:
     """Download the native llama-server binary and the best GGUF for your machine."""
@@ -494,13 +553,12 @@ def setup(
         if not settings.default_local_model:
             save_persisted_config(settings, {"default_local_model": spec.id})
 
-        ui.step_done(
-            t("setup.ready"),
-            next_steps=[
-                "tico chat",
-                t("setup.next_rag"),
-            ],
-        )
+        autostart = _maybe_enable_autostart(ui, service)
+
+        next_steps = ["tico chat", t("setup.next_rag")]
+        if not autostart:
+            next_steps.append("tico service install")
+        ui.step_done(t("setup.ready"), next_steps=next_steps)
 
 
 @app.command(help=t("pull.help"))
@@ -801,7 +859,7 @@ def rag_list(
         return
 
     if not docs:
-        ui.out.print("[muted]Nenhum documento indexado. Use `tico rag add <caminho>`.[/muted]")
+        ui.out.print(t("rag.no_documents"))
         return
 
     if not ui.stdout_tty:
@@ -883,3 +941,111 @@ def rag_search(
 
 if __name__ == "__main__":
     app()
+
+
+def _daemon_responds(settings: Any) -> bool:
+    """Probe /health so status reflects reality, not just registration."""
+    url = f"http://{settings.host}:{settings.port}/health"
+    try:
+        resp = httpx.get(url, timeout=2.0)
+    except httpx.HTTPError:
+        return False
+    return resp.status_code == 200
+
+
+def _plan_or_exit(ui: CLIContext, linger: bool = False):
+    """Build the autostart plan, turning an unsupported OS into a clean exit."""
+    try:
+        return build_plan(load_settings(), linger=linger)
+    except UnsupportedPlatformError as exc:
+        ui.render_error(
+            t("service.unsupported_title"),
+            str(exc),
+            fix=t("service.unsupported_fix"),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE) from None
+
+
+@service_app.command("install", help=t("service.install_help"))
+def service_install(
+    ctx: typer.Context,
+    linger: bool = typer.Option(False, "--linger", help=t("service.linger_help")),
+) -> None:
+    """Register the daemon to start at every sign-in."""
+    ui = _get_ctx(ctx)
+    plan = _plan_or_exit(ui, linger=linger)
+
+    results = install_service(plan)
+    failed = next((r for r in results if not r.ok), None)
+    if failed is not None:
+        ui.render_error(
+            t("service.install_failed_title"),
+            failed.output or " ".join(failed.argv),
+            details=[" ".join(failed.argv)],
+            fix=t("service.install_failed_fix"),
+        )
+        raise typer.Exit(EXIT_RUNTIME)
+
+    details = [t("service.definition_at", path=plan.definition_path)]
+    if plan.note:
+        details.append(t("service.logs_at", path=plan.note))
+    for line in details:
+        ui.log_line("service", line)
+    if plan.platform == "windows":
+        ui.render_warning(t("service.windows_orphan_note"))
+
+    ui.step_done(t("service.installed"), next_steps=[t("service.next_autostart")])
+
+
+@service_app.command("uninstall", help=t("service.uninstall_help"))
+def service_uninstall(ctx: typer.Context) -> None:
+    """Remove the autostart entry."""
+    ui = _get_ctx(ctx)
+    plan = _plan_or_exit(ui)
+    for result in uninstall_service(plan):
+        if not result.ok and ui.verbose:
+            ui.log_line("service", result.output, level="warn")
+    ui.step_done(t("service.uninstalled"))
+
+
+@service_app.command("status", help=t("service.status_help"))
+def service_status(ctx: typer.Context) -> None:
+    """Show whether autostart is registered and whether the daemon answers."""
+    ui = _get_ctx(ctx)
+    settings = load_settings()
+    plan = _plan_or_exit(ui)
+    result = query_status(plan)
+    registered = result.ok
+    alive = _daemon_responds(settings)
+
+    if ui.json_output:
+        _emit_json(
+            {
+                "platform": plan.platform,
+                "registered": registered,
+                "definition": str(plan.definition_path),
+                "daemon_responding": alive,
+                "url": f"http://{settings.host}:{settings.port}",
+            }
+        )
+        return
+
+    rows = [
+        (
+            t("service.registered", platform=plan.platform)
+            if registered
+            else t("service.not_registered"),
+            "",
+        ),
+        (t("service.definition_at", path=plan.definition_path), ""),
+        (
+            t("service.daemon_up", host=settings.host, port=settings.port)
+            if alive
+            else t("service.daemon_down", host=settings.host, port=settings.port),
+            "",
+        ),
+    ]
+    for label, _ in rows:
+        ui.log_line("service", label)
+    if not registered:
+        raise typer.Exit(EXIT_NOT_FOUND)

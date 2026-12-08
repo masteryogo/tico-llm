@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shutil
 import stat
@@ -197,6 +198,88 @@ def _safe_extract_tar(archive_path: Path, target_dir: Path) -> None:
             if not _is_contained(dest, target_resolved):
                 raise RuntimeError(f"Unsafe tar entry detected: {member.name}")
         tf.extractall(target_dir, filter="data")
+
+
+
+# ---------------------------------------------------------------------------
+# Stale process recovery
+# ---------------------------------------------------------------------------
+
+#: Filenames under the data directory recording the PID of each spawned server.
+PIDFILE_NAMES = {"chat": "llama-server.pid", "embed": "llama-embed.pid"}
+
+
+def pidfile_path(settings: TicoSettings, kind: str = "chat") -> Path:
+    """Where the PID of the ``kind`` llama-server is recorded."""
+    return settings.data_dir / PIDFILE_NAMES[kind]
+
+
+def _record_pid(settings: TicoSettings, kind: str, pid: int) -> None:
+    with contextlib.suppress(OSError):
+        pidfile_path(settings, kind).write_text(str(pid), encoding="utf-8")
+
+
+def _clear_pid(settings: TicoSettings, kind: str) -> None:
+    with contextlib.suppress(OSError):
+        pidfile_path(settings, kind).unlink(missing_ok=True)
+
+
+def _is_our_llama_server(proc: psutil.Process, settings: TicoSettings) -> bool:
+    """Confirm a PID really is a llama-server we launched.
+
+    PIDs are recycled by the OS, so a recorded number alone proves nothing: by
+    the time we read it, it may belong to an unrelated program. Two independent
+    checks must agree -- the executable is named ``llama-server`` *and* it lives
+    under our data directory -- before we are willing to kill anything.
+    """
+    try:
+        name = (proc.name() or "").lower()
+        exe = proc.exe()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+    if not name.startswith("llama-server"):
+        return False
+    try:
+        return Path(exe).resolve().is_relative_to(settings.data_dir.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def reap_stale_servers(settings: TicoSettings) -> list[int]:
+    """Kill llama-server processes left behind by an unclean shutdown.
+
+    Needed because a daemon killed without a signal -- a closed terminal, or
+    Windows Task Scheduler ending the task with ``TerminateProcess`` -- never
+    runs its shutdown path, so the model server it spawned keeps running and
+    holding both the port and several GB of RAM.
+
+    Returns the PIDs actually terminated.
+    """
+    killed: list[int] = []
+    for kind in PIDFILE_NAMES:
+        path = pidfile_path(settings, kind)
+        try:
+            pid = int(path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+        try:
+            proc = psutil.Process(pid)
+        except psutil.NoSuchProcess:
+            _clear_pid(settings, kind)
+            continue
+        if not _is_our_llama_server(proc, settings):
+            # The PID was recycled; the file is stale but the process is innocent.
+            _clear_pid(settings, kind)
+            continue
+        with contextlib.suppress(psutil.Error):
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except psutil.TimeoutExpired:
+                proc.kill()
+            killed.append(pid)
+        _clear_pid(settings, kind)
+    return killed
 
 
 class DownloadResult(BaseModel):
@@ -633,6 +716,9 @@ class LocalLlamaRuntime:
                 return self.status()
 
             await self._stop_unlocked()
+            # A previous daemon may have been killed without running its
+            # shutdown path, leaving a server holding the port and the RAM.
+            reap_stale_servers(self.settings)
             self._state = "starting"
             self._error = None
             self._plan = plan
@@ -674,6 +760,7 @@ class LocalLlamaRuntime:
                     stderr=asyncio.subprocess.STDOUT,
                     creationflags=creationflags,
                 )
+                _record_pid(self.settings, "chat", self._proc.pid)
                 self._log_task = asyncio.create_task(self._drain_logs(self._proc.stdout))
                 await self._wait_healthy(self.base_url, timeout_s=120.0)
                 self._started_at = time.monotonic()
@@ -695,6 +782,7 @@ class LocalLlamaRuntime:
                     self._proc.kill()
                     await self._proc.wait()
             self._proc = None
+        _clear_pid(self.settings, "chat")
 
         if self._log_task is not None:
             self._log_task.cancel()
@@ -738,11 +826,13 @@ class LocalLlamaRuntime:
             stderr=asyncio.subprocess.DEVNULL,
             creationflags=creationflags,
         )
+        _record_pid(self.settings, "embed", self._embed_proc.pid)
         deadline = time.monotonic() + 25.0
         async with httpx.AsyncClient(timeout=1.5) as client:
             while time.monotonic() < deadline:
                 if self._embed_proc.returncode is not None:
                     self._embed_proc = None
+                    _clear_pid(self.settings, "embed")
                     return False
                 try:
                     resp = await client.get(f"{self.embed_base_url}/health")
@@ -764,6 +854,7 @@ class LocalLlamaRuntime:
                     self._embed_proc.kill()
                     await self._embed_proc.wait()
             self._embed_proc = None
+        _clear_pid(self.settings, "embed")
 
     async def embed(self, texts: list[str]) -> list[list[float]] | None:
         """Generate lightweight local embeddings via llama-server, or None if unavailable."""

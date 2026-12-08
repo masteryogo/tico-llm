@@ -39,19 +39,34 @@ escolhe o maior modelo que cabe **com o sistema operacional ainda respirando**.
 Requer **Python 3.11+**. Funciona em Linux, macOS e Windows.
 
 ```bash
-git clone https://github.com/masteryogo/tico-llm.git
-cd tico-llm
-
-# com uv (rápido)
-uv venv && uv pip install -e ".[docs,dev]"
-
-# ou com pip
-python -m venv .venv
-source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
-pip install -e ".[docs,dev]"
+pipx install tico-llm          # recomendado: isolado e no seu PATH
+uv tool install tico-llm       # o mesmo, com uv
+pip install tico-llm           # ou direto no ambiente atual
 ```
 
-> `[docs]` habilita leitura de PDF via `pypdf`. `[dev]` traz pytest e ruff.
+Para leitura de PDF, use o extra `docs`: `pipx install "tico-llm[docs]"`.
+
+Para experimentar sem instalar nada permanente:
+
+```bash
+uvx --from tico-llm tico doctor
+```
+
+### App desktop
+
+Os instaladores para Linux, macOS e Windows são anexados a cada
+[release](https://github.com/masteryogo/tico-llm/releases). O app é uma casca
+em volta do daemon e **não** embute Python, então instale o CLI acima e rode
+`tico setup` antes. Os instaladores não são assinados, então o SmartScreen do
+Windows e o Gatekeeper do macOS vão avisar na primeira execução.
+
+### A partir do código-fonte
+
+```bash
+git clone https://github.com/masteryogo/tico-llm.git
+cd tico-llm
+uv venv && uv pip install -e ".[docs,dev]"
+```
 
 ## Começo rápido
 
@@ -76,8 +91,51 @@ você não precisa de um segundo terminal.
 | `tico keys --groq ... --gemini ... --openrouter ...` | Salva chaves gratuitas |
 | `tico serve` | Sobe o daemon compatível com OpenAI |
 | `tico chat [prompt]` | TUI interativa, ou uma resposta única |
+| `tico service install` | Sobe o daemon a cada login |
 | `tico rag add <caminho>` | Indexa arquivos no RAG local |
 | `tico rag list` / `rag search <consulta>` | Inspeciona e consulta o índice |
+
+## Início automático
+
+O `tico setup` oferece o registro do início automático no final, então você
+roda o setup uma vez só e o Tico passa a estar sempre disponível. Dá para fazer
+depois também:
+
+```bash
+tico service install     # sobe a cada login
+tico service status      # registrado? respondendo?
+tico service uninstall   # desfaz
+```
+
+O Tico instala um **agente de usuário**, não um serviço de sistema: o daemon lê
+`~/.tico` para configuração, chaves e token de autenticação, e no Windows ele
+precisa de uma sessão de desktop real para alcançar a GPU. Um serviço rodando
+como root/SYSTEM não teria nenhum dos dois — por isso o início é no login.
+
+| Plataforma | O que é escrito | Gerenciado por |
+| --- | --- | --- |
+| Linux | `~/.config/systemd/user/tico.service` | `systemctl --user` |
+| macOS | `~/Library/LaunchAgents/dev.tico.daemon.plist` | `launchctl` |
+| Windows | uma tarefa chamada `Tico Daemon` | Agendador de Tarefas |
+
+No Linux, use `--linger` se quiser o daemon no ar antes de qualquer login, em
+uma máquina sem monitor que você acessa pela rede:
+
+```bash
+tico service install --linger   # roda loginctl enable-linger
+```
+
+**O custo disso é baixo.** O início automático sobe o daemon FastAPI, que é um
+processo pequeno; o `llama-server` e os vários GB de pesos continuam sendo
+carregados sob demanda, na primeira requisição que de fato precise do modelo
+local.
+
+Uma ressalva no Windows: o Agendador encerra a tarefa com `TerminateProcess`,
+que não entrega sinal algum capturável pelo Python, então o daemon não executa
+seu caminho de encerramento e o `llama-server` pode ficar para trás. O Tico
+detecta e limpa esse resíduo no próximo início, usando o PID registrado mais
+uma verificação de que o processo é mesmo um `llama-server` dentro do seu
+diretório de dados.
 
 ## Use como endpoint OpenAI
 

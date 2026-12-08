@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a capability or an improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you unable to do today? Describe the situation, not the solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you have in mind
+      description: Optional. If you already see a shape for it, sketch it here.
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Fit with the project's constraints
+      description: >
+        Tico targets machines with 4–8 GB of usable RAM, no Docker and no
+        paid services. Proposals that break those are usually out of scope.
+      options:
+        - label: This works without a GPU
+        - label: This adds no heavyweight dependency (PyTorch, Docker, CUDA Toolkit)
+        - label: This requires no paid service
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Participation
+      options:
+        - label: I would be willing to work on this

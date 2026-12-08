@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. If this is a **security** issue, please do not
+        file it here — use [private reporting](https://github.com/masteryogo/tico-llm/security/advisories/new).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+      placeholder: |
+        I ran `tico setup` and ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `tico doctor`
+      description: >
+        This reports RAM, CPU features, GPU and the recommended model — most
+        memory and model-selection bugs are diagnosable from it alone.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Tico version
+      description: Output of `tico version`, or the commit SHA.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI
+        - Daemon / API
+        - Local runtime (llama-server)
+        - Routing / cloud providers
+        - RAG
+        - Desktop app
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Re-run with `-v` (for example `tico -v chat`) and paste the output.
+      render: text

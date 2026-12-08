@@ -26,6 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from tico_llm import __version__
+from tico_llm.cli.i18n import t
 from tico_llm.cli.theme import (
     EXIT_OK,
     EXIT_UNAVAILABLE,
@@ -117,7 +118,7 @@ class ManagedDaemonProcess:
         deadline = time.monotonic() + 14.0
         if self.ctx.stderr_tty:
             with self.ctx.err.status(
-                f"[accent]Iniciando daemon local em {host}:{port}...[/accent]",
+                f'[accent]{t("chat.starting_daemon", host=host, port=port)}[/accent]',
                 spinner="dots",
             ):
                 while time.monotonic() < deadline:
@@ -127,7 +128,7 @@ class ManagedDaemonProcess:
                         break
                     time.sleep(0.3)
         else:
-            self.ctx.log_line("daemon", f"Iniciando daemon local em {host}:{port}...")
+            self.ctx.log_line("daemon", t("chat.starting_daemon", host=host, port=port))
             while time.monotonic() < deadline:
                 if self._is_healthy():
                     return True
@@ -281,8 +282,7 @@ def _render_session_header(ctx: CLIContext, state: ChatSessionState) -> None:
 
     _refresh_status_cache(state)
     ctx.out.print(
-        f"[strong]Tico[/strong] [muted]v{__version__} "
-        f"{ctx.sym.bullet} /help para comandos[/muted]"
+        t("chat.banner", version=__version__, mode=ctx.sym.bullet)
     )
     ctx.out.print()
 
@@ -340,8 +340,8 @@ def execute_single_turn(
         except httpx.HTTPError as exc:
             state.history.pop()
             ctx.render_error(
-                " Daemon Indisponivel ",
-                f"Falha ao conectar em {state.url}: {exc}",
+                t("chat.daemon_unavailable"),
+                t("chat.connect_failed", url=state.url, error=exc),
                 fix="Execute `tico serve` ou verifique a URL informada em --url.",
             )
             return EXIT_UNAVAILABLE
@@ -349,9 +349,9 @@ def execute_single_turn(
         if resp.status_code >= 400:
             state.history.pop()
             ctx.render_error(
-                f" Erro HTTP {resp.status_code} ",
+                t("chat.http_error", status=resp.status_code),
                 resp.text.strip()[:300],
-                fix="Rode `tico doctor` ou configure chaves com `tico keys`.",
+                fix=t("chat.check_doctor"),
             )
             return EXIT_UNAVAILABLE
 
@@ -381,7 +381,7 @@ def execute_single_turn(
                     err_body = resp.read().decode("utf-8", errors="replace").strip()
                     state.history.pop()
                     ctx.render_error(
-                        f"Erro HTTP {resp.status_code}",
+                        t("chat.http_error", status=resp.status_code),
                         err_body[:300],
                         fix="Verifique `tico doctor` ou `tico setup`.",
                     )
@@ -406,8 +406,8 @@ def execute_single_turn(
         except httpx.HTTPError as exc:
             state.history.pop()
             ctx.render_error(
-                "Daemon Indisponivel",
-                f"Nao foi possivel conectar em {state.url}: {exc}",
+                t("chat.daemon_unavailable"),
+                t("chat.connect_failed_plain", url=state.url, error=exc),
                 fix="Execute `tico serve` em outro terminal.",
             )
             return EXIT_UNAVAILABLE
@@ -495,7 +495,7 @@ def execute_single_turn(
                 parts.append(f"~{est_tok / gen_window:.1f} tok/s")
                 parts.append(f"~{est_tok} tok")
         if interrupted:
-            parts.append(f"{ctx.sym.warn} interrompido")
+            parts.append(f'{ctx.sym.warn} {t("chat.interrupted")}')
         return parts
 
     def _build_answer(text: str, done: bool = False) -> Any:
@@ -560,13 +560,13 @@ def execute_single_turn(
                         live.stop()
                         state.history.pop()
                         ctx.render_error(
-                            f"Falha na Geracao (HTTP {resp.status_code})",
+                            t("chat.generation_failed", status=resp.status_code),
                             err_raw[:320],
                             details=[
-                                f"Modo atual: {state.mode}",
-                                f"Modelo solicitado: {state.model}",
+                                t("chat.current_mode", mode=state.mode),
+                                t("chat.requested_model", model=state.model),
                             ],
-                            fix="Rode `/model` para carregar um GGUF local ou `/mode local`.",
+                            fix=t("chat.load_local_hint"),
                         )
                         return EXIT_UNAVAILABLE
 
@@ -623,7 +623,7 @@ def execute_single_turn(
     except httpx.HTTPError as exc:
         state.history.pop()
         ctx.render_error(
-            "Conexao Perdida com o Daemon",
+            t("chat.connection_lost"),
             str(exc),
             details=[f"Endpoint: {state.url}"],
             fix="Verifique se `tico serve` continua em execucao.",
@@ -670,7 +670,7 @@ SLASH_USAGE: dict[str, str] = {
 
 
 def _print_slash_help(ctx: CLIContext) -> None:
-    ctx.section("Comandos")
+    ctx.section(t("chat.commands"))
     tbl = _light_table(ctx, [("", "left"), ("", "left")])
     for cmd, desc in SLASH_COMMANDS.items():
         tbl.add_row(f"[accent]{SLASH_USAGE.get(cmd, cmd)}[/accent]", desc)
@@ -734,12 +734,16 @@ def handle_slash_command(
                 ("Hardware", f"{hw['cpu_brand']} ({hw['best_backend']} / tier {hw['tier']})"),
                 (
                     "RAM",
-                    f"{hw['ram_available_gb']:.1f} GB livre / {hw['ram_total_gb']:.1f} GB "
-                    f"(limite seguro {hw['safe_ram_budget_gb']:.1f} GB)",
+                    t(
+                        "chat.ram_line",
+                        free=f"{hw['ram_available_gb']:.1f}",
+                        total=f"{hw['ram_total_gb']:.1f}",
+                        safe=f"{hw['safe_ram_budget_gb']:.1f}",
+                    ),
                 ),
-                ("Motor local", rt_badge),
+                (t("chat.local_engine"), rt_badge),
                 ("Provedores", prov_summary),
-                ("Modo / Alvo", f"{state.mode} / {state.model}"),
+                (t("chat.mode_target"), f"{state.mode} / {state.model}"),
             ],
         )
         return True
@@ -747,16 +751,15 @@ def handle_slash_command(
     if cmd == "/mode":
         if len(parts) < 2:
             ctx.out.print(
-                f"Modo atual: [accent.bold]{state.mode}[/accent.bold] "
-                f"[muted](use `/mode local`, `/mode auto` ou `/mode cloud_free`)[/muted]"
+                t("chat.mode_now", mode=state.mode)
             )
             return True
         candidate = parts[1].lower()
         if candidate not in {"local", "auto", "cloud_free"}:
             ctx.render_error(
-                "Modo Invalido",
-                f"Valor '{candidate}' nao reconhecido.",
-                fix="Use `/mode local`, `/mode auto` ou `/mode cloud_free`.",
+                t("chat.invalid_mode"),
+                t("chat.value_unknown", value=candidate),
+                fix=t("chat.mode_usage"),
             )
             return True
         state.mode = candidate  # type: ignore[assignment]
@@ -767,7 +770,7 @@ def handle_slash_command(
                 headers=daemon_headers(),
                 timeout=3.0,
             )
-        ctx.out.print(ctx.status_badge("ok", f"Modo alterado para {candidate}"))
+        ctx.out.print(ctx.status_badge("ok", t("chat.mode_changed", mode=candidate)))
         return True
 
     if cmd == "/model":
@@ -775,9 +778,9 @@ def handle_slash_command(
             try:
                 cat = httpx.get(f"{state.url}/api/catalog", timeout=4.0).json()
             except Exception as exc:
-                ctx.render_error("Erro ao consultar catalogo", str(exc))
+                ctx.render_error(t("chat.catalog_error"), str(exc))
                 return True
-            ctx.section("Modelos")
+            ctx.section(t("chat.models"))
             tbl = _light_table(
                 ctx,
                 [("modelo", "left"), ("tam.", "right"), ("memoria", "left"), ("disco", "left")],
@@ -815,7 +818,7 @@ def handle_slash_command(
         target_model = parts[1].strip()
         if target_model == "auto":
             state.model = "auto"
-            ctx.out.print(ctx.status_badge("ok", "Selecao de modelo voltou para `auto`"))
+            ctx.out.print(ctx.status_badge("ok", t("chat.model_back_to_auto")))
             return True
 
         try:
@@ -831,9 +834,9 @@ def handle_slash_command(
                 )
             if resp.status_code >= 400:
                 ctx.render_error(
-                    "Falha ao Carregar Modelo",
+                    t("chat.model_load_failed"),
                     resp.text.strip()[:260],
-                    fix="Veja IDs validos com `/model`.",
+                    fix=t("chat.valid_ids_hint"),
                 )
                 return True
             state.model = target_model
@@ -841,47 +844,50 @@ def handle_slash_command(
             ctx.out.print(
                 ctx.status_badge(
                     "ok",
-                    f"Modelo {rt_data.get('model_id', target_model)} ativo "
-                    f"({rt_data.get('rss_mb', 0):.0f} MB RSS)",
+                    t(
+                        "chat.model_active",
+                        model=rt_data.get("model_id", target_model),
+                        rss=f"{rt_data.get('rss_mb', 0):.0f}",
+                    ),
                 )
             )
         except Exception as exc:
-            ctx.render_error("Erro ao iniciar modelo local", str(exc))
+            ctx.render_error(t("chat.model_start_error"), str(exc))
         return True
 
     if cmd == "/stop":
         try:
             httpx.post(f"{state.url}/api/local/stop", timeout=8.0)
-            ctx.out.print(ctx.status_badge("ok", "Motor local encerrado e RAM/VRAM liberadas."))
+            ctx.out.print(ctx.status_badge("ok", t("chat.engine_stopped")))
         except Exception as exc:
-            ctx.render_error("Erro ao parar motor local", str(exc))
+            ctx.render_error(t("chat.stop_error"), str(exc))
         return True
 
     if cmd == "/rag":
         sub = parts[1].lower() if len(parts) >= 2 else ""
         if sub in {"on", "1", "true"}:
             state.use_rag = True
-            ctx.out.print(ctx.status_badge("ok", "RAG local ativado nesta sessao."))
+            ctx.out.print(ctx.status_badge("ok", t("chat.rag_on")))
             return True
         if sub in {"off", "0", "false"}:
             state.use_rag = False
-            ctx.out.print(ctx.status_badge("idle", "RAG local desativado nesta sessao."))
+            ctx.out.print(ctx.status_badge("idle", t("chat.rag_off")))
             return True
         if sub == "list":
             try:
                 docs = httpx.get(f"{state.url}/api/rag/documents", timeout=4.0).json()
             except Exception as exc:
-                ctx.render_error("Erro ao listar documentos", str(exc))
+                ctx.render_error(t("chat.docs_error"), str(exc))
                 return True
             if not isinstance(docs, list):
                 ctx.render_error(
-                    "Resposta Inesperada do Daemon",
+                    t("chat.unexpected_response"),
                     str(docs)[:240],
-                    fix="Rode `tico doctor` para checar o daemon.",
+                    fix=t("chat.doctor_hint"),
                 )
                 return True
             if not docs:
-                ctx.out.print("[muted]Nenhum documento indexado. Use `/rag add <caminho>`.[/muted]")
+                ctx.out.print(t("chat.no_docs"))
                 return True
             ctx.section("Documentos indexados")
             tbl = _light_table(ctx, [("", "left"), ("", "left"), ("", "right")])
@@ -906,7 +912,7 @@ def handle_slash_command(
                     )
                 if resp.status_code >= 400:
                     ctx.render_error(
-                        "Falha ao Indexar",
+                        t("chat.index_failed"),
                         resp.text.strip()[:240],
                         fix="Verifique se o caminho do arquivo/pasta existe.",
                     )
@@ -917,7 +923,7 @@ def handle_slash_command(
                     ctx.status_badge("ok", f"{count} arquivo(s) indexado(s) e RAG ativado!")
                 )
             except Exception as exc:
-                ctx.render_error("Erro no RAG", str(exc))
+                ctx.render_error(t("chat.rag_error"), str(exc))
             return True
 
         state.use_rag = not state.use_rag
@@ -942,14 +948,14 @@ def handle_slash_command(
             state.history.clear()
             ctx.out.print(ctx.status_badge("ok", f"Nova conversa iniciada: {conv['title']}"))
         except Exception as exc:
-            ctx.render_error("Erro ao criar conversa", str(exc))
+            ctx.render_error(t("chat.conv_create_error"), str(exc))
         return True
 
     if cmd == "/history":
         try:
             convs = httpx.get(f"{state.url}/api/conversations", timeout=4.0).json()
         except Exception as exc:
-            ctx.render_error("Erro ao buscar historico", str(exc))
+            ctx.render_error(t("chat.history_error"), str(exc))
             return True
         if not isinstance(convs, list):
             ctx.render_error(
@@ -960,7 +966,7 @@ def handle_slash_command(
             return True
         state.recent_conversations = convs
         if not convs:
-            ctx.out.print("[muted]Nenhuma conversa salva ainda.[/muted]")
+            ctx.out.print(t("chat.no_conversations"))
             return True
         ctx.section("Conversas recentes")
         tbl = _light_table(ctx, [("", "left"), ("", "left"), ("", "left"), ("", "right")])
@@ -973,7 +979,7 @@ def handle_slash_command(
                 f"[muted]{c['message_count']} msgs[/muted]",
             )
         ctx.out.print(tbl)
-        ctx.hint("/load <numero> retoma uma conversa", indent=0)
+        ctx.hint(t("chat.load_hint"), indent=0)
         ctx.out.print()
         return True
 
@@ -990,7 +996,7 @@ def handle_slash_command(
             ).json()
             if isinstance(msgs, dict) and "detail" in msgs:
                 ctx.render_error(
-                    "Conversa Nao Encontrada", str(msgs["detail"]), fix="Rode `/history`."
+                    t("chat.conv_not_found"), str(msgs["detail"]), fix="Rode `/history`."
                 )
                 return True
             state.conversation_id = conv_id
@@ -1000,26 +1006,26 @@ def handle_slash_command(
                 if m.get("role") in {"user", "assistant", "system"}
             ]
             ctx.out.print(
-                ctx.status_badge("ok", f"Conversa retomada ({len(state.history)} mensagens)")
+                ctx.status_badge("ok", t("chat.conv_resumed", count=len(state.history)))
             )
         except Exception as exc:
-            ctx.render_error("Erro ao carregar conversa", str(exc), fix="Rode `/history` primeiro.")
+            ctx.render_error(t("chat.conv_load_error"), str(exc), fix="Rode `/history` primeiro.")
         return True
 
-    ctx.render_warning(f"Comando desconhecido: `{cmd}`", fix="Digite `/help` para ver opcoes")
+    ctx.render_warning(t("chat.unknown_command", cmd=cmd), fix=t("chat.help_hint"))
     return True
 
 
 SLASH_COMMANDS: dict[str, str] = {
     "/help": "Mostra os comandos disponiveis",
-    "/status": "RAM/VRAM, motor local e provedores",
-    "/mode": "Troca o roteamento: local | auto | cloud_free",
+    "/status": t("chat.help.status"),
+    "/mode": t("chat.help.mode"),
     "/model": "Lista o catalogo ou carrega um GGUF",
     "/rag": "on | off | add <caminho> | list",
-    "/new": "Inicia uma nova conversa",
+    "/new": t("chat.help.new"),
     "/history": "Lista conversas recentes",
-    "/load": "Retoma uma conversa pelo numero",
-    "/stop": "Encerra o motor local e libera RAM",
+    "/load": t("chat.help.load"),
+    "/stop": t("chat.help.stop"),
     "/clear": "Limpa a tela",
     "/sair": "Encerra o chat (Ctrl+D)",
 }
@@ -1199,8 +1205,8 @@ def run_chat_command(
 
     if not effective_prompt and not sys.stdin.isatty():
         ctx.render_error(
-            "Nenhum Prompt Informado",
-            "Entrada padrao (stdin) vazia em modo nao-interativo.",
+            t("chat.no_prompt"),
+            t("chat.stdin_empty"),
             fix='Passe um prompt: `tico chat "Sua pergunta"`',
         )
         return EXIT_USAGE
@@ -1210,10 +1216,10 @@ def run_chat_command(
         try:
             if not daemon.ensure_running():
                 ctx.render_error(
-                    "Daemon Tico Offline",
-                    f"Nao foi possivel conectar nem iniciar automaticamente em {url}.",
-                    details=["Verifique se a porta 8000 esta livre ou informe `--url`."],
-                    fix="Execute `tico serve` em outro terminal para inspecionar logs.",
+                    t("chat.daemon_offline"),
+                    t("chat.autostart_failed", url=url),
+                    details=[t("chat.port_hint")],
+                    fix=t("chat.serve_hint"),
                 )
                 return EXIT_UNAVAILABLE
 
@@ -1266,7 +1272,7 @@ def run_chat_command(
                     break
                 except KeyboardInterrupt:
                     ctx.out.print(
-                        "\n[muted]Dica: digite `/sair` ou pressione Ctrl+D para sair.[/muted]"
+                        t("chat.exit_hint")
                     )
                     continue
 

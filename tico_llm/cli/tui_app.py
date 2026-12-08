@@ -23,6 +23,7 @@ from textual.widgets.option_list import Option
 from textual.worker import Worker
 
 from tico_llm import __version__
+from tico_llm.cli.i18n import t
 from tico_llm.cli.theme import MASCOT_BOTTOM, MASCOT_POSES, MASCOT_TOP
 from tico_llm.cli.tui_completer import (
     AttachedFile,
@@ -290,7 +291,7 @@ class AssistantTurnWidget(Vertical):
         if fallback:
             parts.append("⚠ fallback")
         if interrupted:
-            parts.append("⚠ interrompido")
+            parts.append(f'⚠ {t("chat.interrupted")}')
         if error_msg:
             parts.append(f"✗ {error_msg}")
 
@@ -313,13 +314,13 @@ class TicoTuiApp(App[int]):
     TITLE = "Tico"
 
     BINDINGS = [
-        Binding("ctrl+m", "open_model_picker", "Modelos", priority=True),
-        Binding("ctrl+b", "toggle_sidebar", "Painel", priority=True),
-        Binding("ctrl+n", "new_conversation", "Nova conversa", priority=True),
-        Binding("ctrl+l", "clear_transcript", "Limpar", priority=True),
-        Binding("f1", "open_help", "Ajuda", priority=True),
-        Binding("escape", "cancel_or_dismiss", "Parar", show=False, priority=True),
-        Binding("ctrl+q", "quit_app", "Sair", priority=True),
+        Binding("ctrl+m", "open_model_picker", t("tui.bind.models"), priority=True),
+        Binding("ctrl+b", "toggle_sidebar", t("tui.bind.panel"), priority=True),
+        Binding("ctrl+n", "new_conversation", t("tui.bind.new_chat"), priority=True),
+        Binding("ctrl+l", "clear_transcript", t("tui.bind.clear"), priority=True),
+        Binding("f1", "open_help", t("tui.bind.help"), priority=True),
+        Binding("escape", "cancel_or_dismiss", t("tui.bind.stop"), show=False, priority=True),
+        Binding("ctrl+q", "quit_app", t("tui.bind.quit"), priority=True),
     ]
 
     def __init__(
@@ -365,16 +366,16 @@ class TicoTuiApp(App[int]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="workspace-row"):
             with Vertical(id="sidebar"):
-                yield Static("HARDWARE & MOTOR", classes="sb-section-title")
-                yield Static("Carregando...", id="sb-hw-card", classes="sb-card")
-                yield Button("Parar motor local", id="btn-stop-local", classes="sb-btn")
+                yield Static(t("tui.sb.hardware"), classes="sb-section-title")
+                yield Static(t("tui.sb.loading"), id="sb-hw-card", classes="sb-card")
+                yield Button(t("tui.sb.stop_engine"), id="btn-stop-local", classes="sb-btn")
 
-                yield Static("RAG LOCAL (SQLITE FTS5)", classes="sb-section-title")
-                yield Static("0 documentos", id="sb-rag-card", classes="sb-card")
-                yield Button("Alternar RAG", id="btn-toggle-rag", classes="sb-btn")
+                yield Static(t("tui.sb.rag"), classes="sb-section-title")
+                yield Static(t("tui.sb.docs_count"), id="sb-rag-card", classes="sb-card")
+                yield Button(t("tui.sb.toggle_rag"), id="btn-toggle-rag", classes="sb-btn")
 
-                yield Static("CONVERSAS", classes="sb-section-title")
-                yield Button("+ Nova conversa", id="btn-new-conv", classes="sb-btn")
+                yield Static(t("tui.sb.conversations"), classes="sb-section-title")
+                yield Button(t("tui.sb.new_conversation"), id="btn-new-conv", classes="sb-btn")
                 yield OptionList(id="conv-options")
 
             with Vertical(id="chat-column"):
@@ -383,10 +384,7 @@ class TicoTuiApp(App[int]):
                         yield Static(_render_tico("default"), id="hero-mascot")
                         yield Static(self._build_hero_meta_text(), id="hero-meta")
                     yield Static(
-                        "Digite uma pergunta, `@arquivo` para anexar codigo do projeto, "
-                        "ou `/` para comandos.\n"
-                        "Atalhos: Tab modo · Ctrl+M modelos · Ctrl+B painel lateral · "
-                        "Shift+Enter nova linha · Esc interromper",
+                        t("tui.hero.hints"),
                         id="hero-hints",
                     )
 
@@ -495,7 +493,7 @@ class TicoTuiApp(App[int]):
         opt_list.clear_options()
         for conv in self._conversations_cache[:25]:
             cid = str(conv.get("id", ""))
-            title = str(conv.get("title", "Conversa"))[:24]
+            title = str(conv.get("title", t("tui.sb.untitled")))[:24]
             count = int(conv.get("message_count", 0))
             mark = "● " if cid == self.conversation_id else "○ "
             style = "bold #58a6ff" if cid == self.conversation_id else "#c9d1d9"
@@ -755,7 +753,9 @@ class TicoTuiApp(App[int]):
                 if prefix in {"groq", "gemini", "openrouter"} and self.routing_mode == "local":
                     self.routing_mode = "auto"
                     self._refresh_status_bar()
-            self._append_notice(f"✓ Alvo definido para {model_id}", style="#58a6ff")
+            self._append_notice(
+                f'✓ {t("tui.notice.target_set", model_id=model_id)}', style="#58a6ff"
+            )
             return
 
         self._append_notice(
@@ -769,14 +769,23 @@ class TicoTuiApp(App[int]):
                 timeout=httpx.Timeout(10.0, read=600.0),
             )
             if resp.status_code >= 400:
-                self._append_notice(f"✗ Falha ao carregar {model_id}: {resp.text[:200]}", "#ef5350")
+                detail = resp.text[:200]
+                self._append_notice(
+                    f'✗ {t("tui.notice.load_failed", model_id=model_id, detail=detail)}',
+                    "#ef5350",
+                )
                 return
             rt = resp.json()
             rss = float(rt.get("rss_mb", 0.0))
-            self._append_notice(f"✓ Modelo local {model_id} pronto ({rss:.0f} MB RSS)", "#3fb950")
+            self._append_notice(
+                f'✓ {t("tui.notice.local_ready", model_id=model_id, rss=f"{rss:.0f}")}',
+                "#3fb950",
+            )
             await self._fetch_all_state()
         except Exception as exc:
-            self._append_notice(f"✗ Erro ao iniciar {model_id}: {exc}", "#ef5350")
+            self._append_notice(
+                f'✗ {t("tui.notice.start_failed", model_id=model_id, error=exc)}', "#ef5350"
+            )
 
     async def action_new_conversation(self) -> None:
         self.messages_history.clear()
@@ -787,7 +796,7 @@ class TicoTuiApp(App[int]):
         await self._clear_turns_keep_hero()
         await self._refresh_conversations_list()
         self._refresh_status_bar()
-        self._append_notice("✓ Nova conversa iniciada", "#3fb950")
+        self._append_notice(f'✓ {t("tui.notice.new_chat")}', "#3fb950")
 
     async def action_clear_transcript(self) -> None:
         await self._clear_turns_keep_hero()
@@ -850,11 +859,11 @@ class TicoTuiApp(App[int]):
         try:
             resp = await self._http.get(f"/api/conversations/{conv_id}/messages")
             if resp.status_code != 200:
-                self._append_notice("✗ Conversa nao encontrada", "#ef5350")
+                self._append_notice(f'✗ {t("tui.notice.conv_not_found")}', "#ef5350")
                 return
             msgs = resp.json()
         except Exception as exc:
-            self._append_notice(f"✗ Erro ao carregar conversa: {exc}", "#ef5350")
+            self._append_notice(f'✗ {t("tui.notice.conv_load_failed", error=exc)}', "#ef5350")
             return
 
         self.conversation_id = conv_id
@@ -893,7 +902,7 @@ class TicoTuiApp(App[int]):
             self._append_notice("✓ Motor local encerrado — RAM/VRAM liberadas", "#3fb950")
             await self._fetch_all_state()
         except Exception as exc:
-            self._append_notice(f"✗ Falha ao parar motor local: {exc}", "#ef5350")
+            self._append_notice(f'✗ {t("tui.notice.stop_failed", error=exc)}', "#ef5350")
 
     # --- Submission & Slash Commands ---
 
@@ -918,7 +927,7 @@ class TicoTuiApp(App[int]):
 
         if self.is_streaming:
             self._append_notice(
-                "⚠ Aguarde ou pressione Esc para interromper a resposta atual", "#e0a458"
+                f'⚠ {t("tui.notice.busy")}', "#e0a458"
             )
             return
 
@@ -956,7 +965,7 @@ class TicoTuiApp(App[int]):
         if cmd == "/status":
             await self._fetch_all_state()
             if not self._status_cache:
-                self._append_notice("✗ Daemon sem resposta", "#ef5350")
+                self._append_notice(f'✗ {t("tui.notice.daemon_silent")}', "#ef5350")
                 return
             hw = self._status_cache["hardware"]
             rt = self._status_cache["local_runtime"]
@@ -966,8 +975,13 @@ class TicoTuiApp(App[int]):
                 else rt["state"]
             )
             self._append_notice(
-                f"{hw['cpu_brand']} ({hw['best_backend']}) · "
-                f"RAM livre {hw['ram_available_gb']:.1f}G · Local: {rt_desc}",
+                t(
+                    "tui.notice.hw_line",
+                    cpu=hw["cpu_brand"],
+                    backend=hw["best_backend"],
+                    ram=f"{hw['ram_available_gb']:.1f}",
+                    runtime=rt_desc,
+                ),
                 "#58a6ff",
             )
             return
@@ -977,13 +991,13 @@ class TicoTuiApp(App[int]):
                 return
             cand = parts[1].lower()
             if cand not in MODE_CYCLE:
-                self._append_notice("✗ Use /mode local, /mode auto ou /mode cloud_free", "#ef5350")
+                self._append_notice(f'✗ {t("tui.notice.mode_usage")}', "#ef5350")
                 return
             self.routing_mode = cand  # type: ignore[assignment]
             self._refresh_status_bar()
             with contextlib.suppress(Exception):
                 await self._http.patch("/api/config", json={"routing_mode": cand})
-            self._append_notice(f"✓ Modo definido para {cand}", "#3fb950")
+            self._append_notice(f'✓ {t("tui.notice.mode_set", mode=cand)}', "#3fb950")
             return
         if cmd == "/model":
             if len(parts) < 2:
@@ -1000,23 +1014,26 @@ class TicoTuiApp(App[int]):
             elif sub == "list":
                 await self._fetch_all_state()
                 if not self._docs_cache:
-                    self._append_notice("Nenhum documento indexado (use /rag add <caminho>)")
+                    self._append_notice(t("tui.notice.no_docs"))
                 else:
                     names = ", ".join(
                         f"{d['title']} ({d['chunk_count']})" for d in self._docs_cache[:8]
                     )
-                    self._append_notice(f"Documentos RAG: {names}", "#58a6ff")
+                    self._append_notice(t("tui.notice.rag_docs", names=names), "#58a6ff")
                 return
             elif sub == "add" and len(parts) >= 3:
                 path_arg = parts[2].strip().strip('"')
-                self._append_notice(f"▞ Indexando {path_arg}...", "#e07a5f")
+                self._append_notice(f'▞ {t("tui.notice.indexing", path=path_arg)}', "#e07a5f")
                 try:
                     resp = await self._http.post(
                         "/api/rag/ingest/path",
                         json={"path": path_arg, "recursive": True},
                     )
                     if resp.status_code >= 400:
-                        self._append_notice(f"✗ Falha ao indexar: {resp.text[:180]}", "#ef5350")
+                        detail = resp.text[:180]
+                        self._append_notice(
+                            f'✗ {t("tui.notice.index_failed", error=detail)}', "#ef5350"
+                        )
                         return
                     count = resp.json().get("ingested", 0)
                     self.use_rag = True
@@ -1026,7 +1043,7 @@ class TicoTuiApp(App[int]):
                         "#3fb950",
                     )
                 except Exception as exc:
-                    self._append_notice(f"✗ Erro no RAG: {exc}", "#ef5350")
+                    self._append_notice(f'✗ {t("tui.notice.rag_error", error=exc)}', "#ef5350")
                 return
             else:
                 self.use_rag = not self.use_rag
@@ -1043,11 +1060,11 @@ class TicoTuiApp(App[int]):
                 sb.add_class("visible")
             await self._refresh_conversations_list()
             self._append_notice(
-                "Selecione uma conversa no painel lateral (Ctrl+B fecha)", "#58a6ff"
+                t("tui.notice.pick_conversation"), "#58a6ff"
             )
             return
 
-        self._append_notice(f"⚠ Comando desconhecido `{cmd}` — digite /help ou F1", "#e0a458")
+        self._append_notice(f'⚠ {t("tui.notice.unknown_command", cmd=cmd)}', "#e0a458")
 
     # --- Async SSE Streaming Worker ---
 
@@ -1097,7 +1114,7 @@ class TicoTuiApp(App[int]):
             if resp.status_code >= 400:
                 raw_err = (await resp.aread()).decode("utf-8", errors="replace").strip()
                 error_msg = f"HTTP {resp.status_code}: {raw_err[:200]}"
-                await md_stream.write(f"**Falha ao gerar resposta:** `{error_msg}`")
+                await md_stream.write(t("tui.error.generation_failed", error=error_msg))
             else:
                 provider = resp.headers.get("X-Tico-Provider", provider)
                 used_model = resp.headers.get("X-Tico-Model", used_model)
@@ -1150,7 +1167,7 @@ class TicoTuiApp(App[int]):
                 net_task.result()
         except Exception as exc:
             error_msg = str(exc)
-            await md_stream.write(f"**Erro de conexao com o daemon:** `{error_msg}`")
+            await md_stream.write(t("tui.error.connection", error=error_msg))
         finally:
             if cancel_wait is not None and not cancel_wait.done():
                 cancel_wait.cancel()

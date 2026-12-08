@@ -38,6 +38,8 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
+from tico_llm.cli.i18n import t
+
 ColorMode = Literal["auto", "always", "never"]
 WidthTier = Literal["narrow", "medium", "wide"]
 
@@ -309,13 +311,13 @@ class CLIContext:
         for item in details or []:
             _indented(f"[muted]{self.sym.bullet}[/muted] {item}")
         if fix:
-            _indented(f"[strong]Como resolver:[/strong] [accent]{fix}[/accent]")
+            _indented(f'[strong]{t("ui.how_to_fix")}[/strong] [accent]{fix}[/accent]')
         self.err.print()
 
     def render_warning(self, message: str, *, fix: str | None = None) -> None:
         """Render a concise warning strictly on stderr."""
         suffix = f" ([accent]{fix}[/accent])" if fix else ""
-        self.err.print(f"[warn]{self.sym.warn} Aviso:[/warn] {message}{suffix}")
+        self.err.print(f'[warn]{self.sym.warn} {t("ui.warning")}[/warn] {message}{suffix}')
 
     def kv_panel(
         self,

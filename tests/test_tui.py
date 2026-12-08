@@ -12,6 +12,7 @@ import pytest
 from textual.containers import Vertical
 from textual.widgets import OptionList, Static
 
+from tico_llm.cli.i18n import t
 from tico_llm.cli.tui_app import (
     AssistantTurnWidget,
     ComposerInput,
@@ -269,6 +270,6 @@ async def test_tui_escape_interrupts_inflight_stream(tmp_path: Path) -> None:
             assert app.is_streaming is False
             turn = app.query_one(AssistantTurnWidget)
             meta_txt = str(turn.query_one(".assistant-meta", Static).render())
-            assert "interrompido" in meta_txt
+            assert t("chat.interrupted") in meta_txt  # locale-independent
     finally:
         await client.aclose()

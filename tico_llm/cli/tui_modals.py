@@ -14,6 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from tico_llm.cli.i18n import t
 from tico_llm.cli.tui_completer import fuzzy_score
 
 
@@ -84,12 +85,12 @@ def build_model_choices(
             avail = bool(prov.get("available", False))
             cd = float(prov.get("cooldown_remaining_s", 0.0))
             state_txt = (
-                "disponivel"
+                t("tui.provider.available")
                 if avail
                 else (
                     f"cooldown {cd:.0f}s"
                     if cd > 0
-                    else ("configurado" if configured else "sem chave")
+                    else (t("tui.provider.configured") if configured else t("tui.provider.no_key"))
                 )
             )
             choices.append(
@@ -111,7 +112,7 @@ class ModelPickerModal(ModalScreen[str | None]):
     """Fuzzy-filterable model selector modal (`Ctrl+M` / `/model`)."""
 
     BINDINGS = [
-        Binding("escape", "cancel", "Fechar", show=False),
+        Binding("escape", "cancel", t("tui.modal.close"), show=False),
     ]
 
     def __init__(self, choices: list[ModelChoice], current_model: str) -> None:
@@ -122,9 +123,9 @@ class ModelPickerModal(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modal-dialog"):
-            yield Static("Selecionar Modelo (Local GGUF & Cloud Free)", id="modal-title")
+            yield Static(t("tui.modal.model_title"), id="modal-title")
             yield Input(
-                placeholder="Digite para filtrar (ex: 3b, coder, groq, gemini)...",
+                placeholder=t("tui.modal.model_filter"),
                 id="modal-search",
             )
             yield OptionList(id="modal-list")
@@ -213,34 +214,17 @@ class HelpModal(ModalScreen[None]):
     """Compact Claude Code x OpenCode keyboard & command reference (`F1` / `/help`)."""
 
     BINDINGS = [
-        Binding("escape", "close", "Fechar", show=False),
-        Binding("enter", "close", "Fechar", show=False),
-        Binding("q", "close", "Fechar", show=False),
+        Binding("escape", "close", t("tui.modal.close"), show=False),
+        Binding("enter", "close", t("tui.modal.close"), show=False),
+        Binding("q", "close", t("tui.modal.close"), show=False),
     ]
 
     def compose(self) -> ComposeResult:
-        help_text = (
-            "[bold #58a6ff]Atalhos de Teclado[/bold #58a6ff]\n"
-            "  [bold]Tab[/bold]          Ciclar modo: [bold]local -> auto -> cloud_free[/bold]\n"
-            "  [bold]Enter[/bold]        Enviar mensagem (ou aceitar item do popup)\n"
-            "  [bold]Shift+Enter[/bold]  Nova linha no composer (tambem [bold]Ctrl+J[/bold])\n"
-            "  [bold]Ctrl+M[/bold]       Abrir seletor visual de modelos GGUF / Cloud\n"
-            "  [bold]Ctrl+B[/bold]       Abrir/fechar painel lateral (RAM, RAG, conversas)\n"
-            "  [bold]Ctrl+N[/bold]       Nova conversa limpa no SQLite\n"
-            "  [bold]Ctrl+L[/bold]       Limpar mensagens da tela atual\n"
-            "  [bold]Esc[/bold]          Interromper geracao atual ou fechar menu\n"
-            "  [bold]Ctrl+Q[/bold]       Sair do Tico\n\n"
-            "[bold #58a6ff]Comandos & Contexto no Composer[/bold #58a6ff]\n"
-            "  [bold]@arquivo[/bold]          Busca fuzzy e anexa arquivos do projeto no prompt\n"
-            "  [bold]/model [id][/bold]       Abre seletor ou carrega um modelo especifico\n"
-            "  [bold]/mode <modo>[/bold]      Define `local`, `auto` ou `cloud_free`\n"
-            "  [bold]/rag add <path>[/bold]   Indexa arquivo ou pasta no SQLite FTS5 (BM25)\n"
-            "  [bold]/stop[/bold]             Encerra o llama-server local e libera RAM/VRAM"
-        )
+        help_text = t("tui.modal.help_body")
         with Vertical(id="modal-dialog"):
-            yield Static("Atalhos & Comandos — Tico", id="modal-title")
+            yield Static(t("tui.modal.help_title"), id="modal-title")
             yield Static(help_text)
-            yield Static("Pressione Esc ou Enter para voltar ao chat", id="modal-footer")
+            yield Static(t("tui.modal.help_footer"), id="modal-footer")
 
     def action_close(self) -> None:
         self.dismiss(None)

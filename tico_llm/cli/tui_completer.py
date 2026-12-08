@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from tico_llm.cli.i18n import t
+
 TriggerKind = Literal["slash", "file"]
 
 IGNORED_DIRS = {
@@ -95,41 +97,43 @@ class ResolvedPrompt:
 
 
 SLASH_CATALOG: list[CompletionCandidate] = [
-    CompletionCandidate("slash", "/model", "/model", "Abrir seletor visual de modelos", "Ctrl+M"),
+    CompletionCandidate("slash", "/model", "/model", t("tui.cmd.model"), "Ctrl+M"),
     CompletionCandidate(
-        "slash", "/mode", "/mode", "Alternar modo local / auto / cloud_free", "Tab"
+        "slash", "/mode", "/mode", t("tui.cmd.mode"), "Tab"
     ),
-    CompletionCandidate("slash", "/rag", "/rag", "Alternar RAG local ou indexar caminho", ""),
+    CompletionCandidate("slash", "/rag", "/rag", t("tui.cmd.rag"), ""),
     CompletionCandidate(
-        "slash", "/rag add ", "/rag add <caminho>", "Indexar arquivo ou pasta no SQLite FTS5", ""
+        "slash", "/rag add ", f'/rag add {t("tui.arg.path")}', t("tui.cmd.rag_add"), ""
     ),
-    CompletionCandidate("slash", "/rag list", "/rag list", "Listar documentos no indice RAG", ""),
-    CompletionCandidate("slash", "/status", "/status", "Ver hardware, RAM/VRAM e provedores", ""),
-    CompletionCandidate("slash", "/new", "/new", "Iniciar nova conversa limpa", "Ctrl+N"),
+    CompletionCandidate("slash", "/rag list", "/rag list", t("tui.cmd.rag_list"), ""),
+    CompletionCandidate("slash", "/status", "/status", t("tui.cmd.status"), ""),
+    CompletionCandidate("slash", "/new", "/new", t("tui.cmd.new"), "Ctrl+N"),
     CompletionCandidate(
-        "slash", "/sidebar", "/sidebar", "Mostrar/ocultar painel lateral", "Ctrl+B"
+        "slash", "/sidebar", "/sidebar", t("tui.cmd.sidebar"), "Ctrl+B"
     ),
-    CompletionCandidate("slash", "/stop", "/stop", "Descarregar modelo local e liberar RAM", ""),
-    CompletionCandidate("slash", "/clear", "/clear", "Limpar mensagens da tela atual", "Ctrl+L"),
-    CompletionCandidate("slash", "/help", "/help", "Ver atalhos de teclado e comandos", "F1"),
-    CompletionCandidate("slash", "/sair", "/sair", "Encerrar o Tico", "Ctrl+Q"),
+    CompletionCandidate("slash", "/stop", "/stop", t("tui.cmd.stop"), ""),
+    CompletionCandidate("slash", "/clear", "/clear", t("tui.cmd.clear"), "Ctrl+L"),
+    CompletionCandidate("slash", "/help", "/help", t("tui.cmd.help"), "F1"),
+    CompletionCandidate("slash", "/sair", "/sair", t("tui.cmd.quit"), "Ctrl+Q"),
 ]
 
 SLASH_SUBCOMMANDS: dict[str, list[CompletionCandidate]] = {
     "/mode": [
-        CompletionCandidate("slash", "/mode local", "local", "Offline 100% no llama-server local"),
+        CompletionCandidate("slash", "/mode local", "local", t("tui.cmd.mode_local")),
         CompletionCandidate(
-            "slash", "/mode auto", "auto", "Hibrido inteligente com fallback local"
+            "slash", "/mode auto", "auto", t("tui.cmd.mode_auto")
         ),
         CompletionCandidate(
             "slash", "/mode cloud_free", "cloud_free", "Groq -> Gemini -> OpenRouter (:free)"
         ),
     ],
     "/rag": [
-        CompletionCandidate("slash", "/rag on", "on", "Ativar consulta aos documentos locais"),
-        CompletionCandidate("slash", "/rag off", "off", "Desativar consulta RAG nesta sessao"),
-        CompletionCandidate("slash", "/rag list", "list", "Listar documentos indexados"),
-        CompletionCandidate("slash", "/rag add ", "add <caminho>", "Indexar arquivo ou pasta"),
+        CompletionCandidate("slash", "/rag on", "on", t("tui.cmd.rag_on")),
+        CompletionCandidate("slash", "/rag off", "off", t("tui.cmd.rag_off")),
+        CompletionCandidate("slash", "/rag list", "list", t("tui.cmd.rag_list_short")),
+        CompletionCandidate(
+            "slash", "/rag add ", f'add {t("tui.arg.path")}', t("tui.cmd.rag_add_short")
+        ),
     ],
 }
 
@@ -272,7 +276,7 @@ def suggest_completions(
     results: list[CompletionCandidate] = []
     for _, rel_path in scored_files[:limit]:
         parent = str(Path(rel_path).parent).replace("\\", "/")
-        desc = parent if parent != "." else "raiz do projeto"
+        desc = parent if parent != "." else t("tui.project_root")
         results.append(
             CompletionCandidate(
                 kind="file",

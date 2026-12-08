@@ -10,6 +10,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from tico_llm.cli.chat_ui import ChatSessionState, handle_slash_command
+from tico_llm.cli.i18n import t
 from tico_llm.cli.main import app as cli_app
 from tico_llm.cli.theme import (
     EXIT_NOT_FOUND,
@@ -137,7 +138,7 @@ def test_interactive_slash_commands() -> None:
 
     assert handle_slash_command("/mode invalido", ctx, state) is True
     assert state.mode == "local"
-    assert "Modo Invalido" in buf_err.getvalue()
+    assert t("chat.invalid_mode") in buf_err.getvalue()  # locale-independent
 
     assert handle_slash_command("/sair", ctx, state) is False
 
@@ -193,7 +194,7 @@ def test_error_surface_is_inline_and_indented_on_stderr() -> None:
 
     assert buf_out.getvalue() == ""
     assert "Daemon Indisponivel" in rendered
-    assert "Como resolver:" in rendered
+    assert t("ui.how_to_fix") in rendered  # locale-independent: EN or pt-BR
     assert "┌" not in rendered and "└" not in rendered
     # Continuation lines of the remediation hint stay under the hanging indent
     body = [line for line in rendered.splitlines() if line.strip()][1:]

@@ -5,7 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-08
+
+First public release.
 
 ### Added
 
@@ -23,26 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disagrees with the manifests, publishes to PyPI via Trusted Publishing (OIDC,
   no stored token), and attaches unsigned desktop installers for the three
   platforms to a draft GitHub Release.
-
-### Fixed
-
-- **Tico answered in Portuguese regardless of locale.** The RAG system prompt
-  was written only in Portuguese, and it is the one part of the prompt the user
-  never writes, so it fixed the answer's language for everyone. The instruction
-  and its citation labels now follow the active locale.
-- **The interactive session ignored `TICO_LANG`.** The command surface was
-  translated but the chat REPL and the Textual TUI were not, so an
-  English-locale user got a mixed-language interface. `render_error` and
-  `render_warning` had their labels hardcoded too, which leaked Portuguese into
-  every command's errors.
-- **The pt-BR catalog was written without diacritics.** All original strings are
-  now spelled correctly.
-
-## [0.1.0] - 2026-12-08
-
-First public release.
-
-### Added
 
 - Local-first OpenAI-compatible daemon, anti-swap hardware planning, hybrid
   free-cloud router, SQLite FTS5 RAG, Typer CLI with a Textual TUI, and a
@@ -93,6 +75,18 @@ First public release.
 
 ### Fixed
 
+- **Tico answered in Portuguese regardless of locale.** The RAG system prompt
+  was written only in Portuguese, and it is the one part of the prompt the user
+  never writes, so it fixed the answer's language for everyone. The instruction
+  and its citation labels now follow the active locale.
+- **The interactive session ignored `TICO_LANG`.** The command surface was
+  translated but the chat REPL and the Textual TUI were not, so an
+  English-locale user got a mixed-language interface. `render_error` and
+  `render_warning` had their labels hardcoded too, which leaked Portuguese into
+  every command's errors.
+- **The pt-BR catalog was written without diacritics.** All original strings are
+  now spelled correctly.
+
 - **Archive extraction.** Containment is checked per path component
   (`.../bin` no longer matches `.../bin-evil`), and tar extraction uses the
   `data` filter, which blocks escaping symlinks, device nodes and setuid bits.
@@ -111,5 +105,4 @@ First public release.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
 
-[Unreleased]: https://github.com/masteryogo/tico-llm/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.1.0

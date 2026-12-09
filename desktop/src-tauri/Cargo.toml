@@ -6,7 +6,13 @@ edition = "2021"
 
 [lib]
 name = "tico_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only: main.rs calls tico_desktop_lib::run(), which needs just the
+# rlib. The staticlib and cdylib come from the Tauri v2 template and exist for
+# the mobile targets; under llvm-mingw the cdylib exports every public symbol,
+# which overruns the PE export table (88869 against a 16-bit maximum of 65535)
+# and makes the app unbuildable on a Windows host without MSVC. Restore them
+# alongside an iOS or Android target, not before.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

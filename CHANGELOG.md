@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The 7B, 14B and 32B models could not be downloaded at all.** Their catalog
+  entries named `qwen2.5-{7,14,32}b-instruct-q4_k_m.gguf` in the official Qwen
+  repositories, which publish that quantization only as shards, so every
+  download returned 404. They now point at `bartowski`, which publishes a
+  single file — the same source the 1B and Gemma entries already used. Anyone
+  on 0.1.0 who picked a 7B or larger model hit this.
+
+### Added
+
+- **Pinned model revisions and digests.** Every catalogued model now carries a
+  full commit SHA in `hf_revision` and the file's `sha256`. `hf_revision`
+  interpolates into HuggingFace's `/resolve/` path, so `main` let a repository
+  serve different bytes tomorrow under the same URL; pinned as a pair, the
+  revision names the commit the digest was taken from. The digest is recorded
+  in a public, dated commit, so a later substitution at the origin becomes a
+  refused download instead of a silent acceptance.
+- **`scripts/sync_model_digests.py`**, which resolves both fields from the
+  HuggingFace API without downloading any weights — a Git LFS pointer's `oid`
+  *is* the file's SHA-256. `--check` fails when the catalog is stale, and runs
+  weekly in CI, which is the only check that can see a file disappear upstream.
+- **Windows Job Object.** `llama-server` is now assigned to a job created with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so the kernel kills it when the daemon
+  dies — including on a crash or `taskkill /f`, where no cleanup code of ours
+  would run. The recorded-PID sweep remains as a fallback: it still covers
+  processes orphaned by a Tico that predates this change.
+
 ## [0.1.0] - 2026-12-08
 
 First public release.

@@ -87,6 +87,8 @@ CATALOG: list[ModelSpec] = [
         max_context=8192,
         quality_score=48,
         notes="Ultra-leve para PCs de 4 GB RAM com navegador aberto.",
+        hf_revision="067b946cf014b7c697f3654f621d577a3e3afd1c",
+        sha256="6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
     ),
     ModelSpec(
         id="qwen2.5-1.5b-q4",
@@ -103,6 +105,8 @@ CATALOG: list[ModelSpec] = [
         max_context=8192,
         quality_score=58,
         notes="Excelente portugues e raciocinio basico em PCs de 4 GB RAM.",
+        hf_revision="91cad51170dc346986eccefdc2dd33a9da36ead9",
+        sha256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
     ),
     ModelSpec(
         id="qwen2.5-3b-q4",
@@ -119,6 +123,8 @@ CATALOG: list[ModelSpec] = [
         max_context=16384,
         quality_score=68,
         notes="Melhor equilibrio qualidade/velocidade para notebooks de 8 GB RAM.",
+        hf_revision="7dabda4d13d513e3e842b20f0d435c732f172cbe",
+        sha256="626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
     ),
     ModelSpec(
         id="gemma3-4b-q4",
@@ -135,6 +141,8 @@ CATALOG: list[ModelSpec] = [
         max_context=16384,
         quality_score=74,
         notes="Forte em redacao e instrucoes para PCs de 8 GB RAM folgados ou GPU 4-6 GB.",
+        hf_revision="71506238f970075ca85125cd749c28b1b0eee84e",
+        sha256="4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94",
     ),
     ModelSpec(
         id="qwen2.5-7b-q4",
@@ -142,8 +150,8 @@ CATALOG: list[ModelSpec] = [
         params_b=7.6,
         quant="Q4_K_M",
         size_gb=4.68,
-        hf_repo="Qwen/Qwen2.5-7B-Instruct-GGUF",
-        hf_filename="qwen2.5-7b-instruct-q4_k_m.gguf",
+        hf_repo="bartowski/Qwen2.5-7B-Instruct-GGUF",
+        hf_filename="Qwen2.5-7B-Instruct-Q4_K_M.gguf",
         role="chat",
         n_layers=28,
         n_kv_heads=4,
@@ -151,6 +159,8 @@ CATALOG: list[ModelSpec] = [
         max_context=32768,
         quality_score=82,
         notes="Padrao ouro para 16 GB RAM ou GPUs de 6-8 GB VRAM.",
+        hf_revision="8911e8a47f92bac19d6f5c64a2e2095bd2f7d031",
+        sha256="65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
     ),
     ModelSpec(
         id="qwen2.5-coder-7b-q4",
@@ -167,6 +177,8 @@ CATALOG: list[ModelSpec] = [
         max_context=32768,
         quality_score=84,
         notes="Especializado em programacao para 16 GB RAM ou GPUs de 8 GB VRAM.",
+        hf_revision="13fb94bfda8c8cf22497dc57b78f391a9acb426a",
+        sha256="509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c",
     ),
     ModelSpec(
         id="qwen2.5-14b-q4",
@@ -174,8 +186,8 @@ CATALOG: list[ModelSpec] = [
         params_b=14.8,
         quant="Q4_K_M",
         size_gb=9.00,
-        hf_repo="Qwen/Qwen2.5-14B-Instruct-GGUF",
-        hf_filename="qwen2.5-14b-instruct-q4_k_m.gguf",
+        hf_repo="bartowski/Qwen2.5-14B-Instruct-GGUF",
+        hf_filename="Qwen2.5-14B-Instruct-Q4_K_M.gguf",
         role="chat",
         n_layers=48,
         n_kv_heads=8,
@@ -183,6 +195,8 @@ CATALOG: list[ModelSpec] = [
         max_context=32768,
         quality_score=90,
         notes="Alta capacidade para 24-32 GB RAM ou GPUs de 12-16 GB VRAM.",
+        hf_revision="05244aa5d871c661c80082a15d3bce44714d068d",
+        sha256="e47ad95dad6ff848b431053b375adb5d39321290ea2c638682577dafca87c008",
     ),
     ModelSpec(
         id="qwen2.5-32b-q4",
@@ -190,8 +204,8 @@ CATALOG: list[ModelSpec] = [
         params_b=32.8,
         quant="Q4_K_M",
         size_gb=19.85,
-        hf_repo="Qwen/Qwen2.5-32B-Instruct-GGUF",
-        hf_filename="qwen2.5-32b-instruct-q4_k_m.gguf",
+        hf_repo="bartowski/Qwen2.5-32B-Instruct-GGUF",
+        hf_filename="Qwen2.5-32B-Instruct-Q4_K_M.gguf",
         role="chat",
         n_layers=64,
         n_kv_heads=8,
@@ -199,6 +213,8 @@ CATALOG: list[ModelSpec] = [
         max_context=32768,
         quality_score=96,
         notes="Nivel frontier local para 32-48+ GB RAM ou GPUs de 24 GB VRAM.",
+        hf_revision="2116cbb385b8ce3a4d28cf3bf1cd2039a55821a6",
+        sha256="2e5f6daea180dbc59f65a40641e94d3973b5dbaa32b3c0acf54647fa874e519e",
     ),
     ModelSpec(
         id="nomic-embed-text-v1.5-q8",
@@ -215,6 +231,8 @@ CATALOG: list[ModelSpec] = [
         max_context=2048,
         quality_score=80,
         notes="Embeddings leves (~150 MB) para busca semantica hibrida no RAG local.",
+        hf_revision="0188c9bf409793f810680a5a431e7b899c46104c",
+        sha256="3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
     ),
 ]
 

@@ -135,3 +135,46 @@ def test_kv_cache_quantization_reduces_memory() -> None:
 def test_safe_ram_budget_never_exceeds_currently_available_ram() -> None:
     budget = compute_safe_ram_budget_gb(ram_total_gb=32.0, ram_available_gb=10.0)
     assert budget <= 8.5
+
+
+def test_every_model_is_pinned_to_a_commit_and_a_digest() -> None:
+    """An unpinned entry silently weakens every download that uses it.
+
+    ``hf_revision`` interpolates into HuggingFace's ``/resolve/`` path, so
+    ``main`` lets the repository serve different bytes tomorrow under the same
+    URL; and without ``sha256`` the runtime falls back to whatever digest the
+    origin advertises at download time, which cannot detect substitution *at*
+    the origin. The two are checked together because pinning only the digest
+    turns a legitimate upstream update into a refused download for everyone.
+
+    Run ``python scripts/sync_model_digests.py`` to fix a failure here.
+    """
+    from tico_llm.core.catalog import CATALOG
+    from tico_llm.core.verify import is_sha256
+
+    for model in CATALOG:
+        assert is_sha256(model.sha256), f"{model.id}: sha256 ausente ou malformado"
+        assert model.hf_revision != "main", f"{model.id}: hf_revision ainda e mutavel"
+        assert len(model.hf_revision) == 40, (
+            f"{model.id}: hf_revision deve ser um commit SHA completo"
+        )
+
+
+def test_catalog_filenames_look_like_single_files() -> None:
+    """Sharded quantizations are not downloadable by this runtime.
+
+    Three entries once pointed at ``*-q4_k_m.gguf`` in repositories that only
+    publish that quantization split across shards, so the download 404'd for
+    every user who picked a 7B or larger model. The downloader fetches exactly
+    one file, so a shard suffix in the catalog is always a mistake.
+    """
+    import re
+
+    from tico_llm.core.catalog import CATALOG
+
+    shard = re.compile(r"-\d{5}-of-\d{5}\.gguf$")
+    for model in CATALOG:
+        assert not shard.search(model.hf_filename), (
+            f"{model.id}: {model.hf_filename} e um shard; use um repositorio "
+            "que publique o arquivo unico"
+        )

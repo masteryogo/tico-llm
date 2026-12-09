@@ -1,0 +1,37 @@
+# The unit suite cannot see HuggingFace, so it cannot tell that a catalogued
+# file still exists. Three entries once pointed at a quantization the upstream
+# repository only publishes in shards, and every 7B+ download 404'd in a
+# released version before anyone noticed.
+#
+# This job is that missing check. It talks to the network on a schedule rather
+# than on every push, so a HuggingFace outage never blocks a merge.
+name: Catalog drift
+
+on:
+  schedule:
+    # Mondays, 06:00 UTC. A weekly cadence is enough: a model repository that
+    # changes is news, not an emergency.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Every catalogued file still exists, unchanged
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync
+
+      # Fails when a file vanished, moved, or was recompiled upstream. Any of
+      # those means the pinned digest no longer matches what users will receive,
+      # so the download would be refused on their machine instead of here.
+      - name: Check pinned revisions and digests
+        run: uv run python scripts/sync_model_digests.py --check

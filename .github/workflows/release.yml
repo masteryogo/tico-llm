@@ -65,9 +65,53 @@ jobs:
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
 
+  # The release is created once, here, and never by the build matrix. Three
+  # runners calling tauri-action with the same tagName each do "find the
+  # release for this tag, or create it" - and between finding and creating
+  # there is a window. On 0.3.2 two runners looked before either had created,
+  # so both created, and the seven installers landed split across two drafts
+  # that nothing would ever join. One creator, one id, no window.
+  create-release:
+    name: Create the draft
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: |
+            Install the CLI first — the desktop app is a shell around the
+            daemon and does not bundle Python:
+
+                pipx install tico-llm   # or: uv tool install tico-llm
+                tico setup
+
+            Then open the app, or run `tico chat` in a terminal.
+
+            These installers are **not code-signed**. Windows SmartScreen will
+            warn you ("More info" → "Run anyway") and macOS Gatekeeper will
+            refuse the first launch (right-click → Open, or
+            `xattr -dr com.apple.quarantine /Applications/Tico.app`).
+        run: |
+          id=$(gh api repos/${{ github.repository }}/releases \
+            -f tag_name='${{ github.ref_name }}' \
+            -f name='Tico ${{ github.ref_name }}' \
+            -F draft=true \
+            -F prerelease=${{ contains(github.ref_name, 'rc') }} \
+            -f body="$RELEASE_BODY" \
+            --jq .id)
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+          echo "draft release $id"
+
   desktop:
     name: Desktop installer (${{ matrix.os }})
-    needs: verify
+    needs: create-release
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -112,21 +156,25 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: Tico ${{ github.ref_name }}
-          releaseBody: |
-            Install the CLI first — the desktop app is a shell around the
-            daemon and does not bundle Python:
-
-                pipx install tico-llm   # or: uv tool install tico-llm
-                tico setup
-
-            Then open the app, or run `tico chat` in a terminal.
-
-            These installers are **not code-signed**. Windows SmartScreen will
-            warn you ("More info" → "Run anyway") and macOS Gatekeeper will
-            refuse the first launch (right-click → Open, or
-            `xattr -dr com.apple.quarantine /Applications/Tico.app`).
-          releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, 'rc') }}
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
+
+  # Only once every installer is attached does the release stop being a draft.
+  # A release published before the matrix finishes is a download page that
+  # lies: the platforms still building are simply absent, and nothing on the
+  # page says they are coming.
+  publish-release:
+    name: Publish the release
+    needs: [create-release, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Drop the draft flag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --method PATCH \
+            repos/${{ github.repository }}/releases/${{ needs.create-release.outputs.release_id }} \
+            -F draft=false \
+            -f make_latest=${{ !contains(github.ref_name, 'rc') && 'true' || 'false' }}

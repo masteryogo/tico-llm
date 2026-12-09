@@ -35,6 +35,7 @@ from tico_llm.cli.theme import (
     StatusField,
     cursor_guard,
     render_status_line,
+    wordmark,
 )
 from tico_llm.core.auth import read_token
 from tico_llm.core.config import RoutingMode, default_data_dir, load_settings
@@ -270,21 +271,46 @@ def print_status_line(ctx: CLIContext, state: ChatSessionState) -> None:
 
 
 def _render_session_header(ctx: CLIContext, state: ChatSessionState) -> None:
-    """One line: the name, the version, the single pointer that teaches the rest.
+    """The wordmark, with the facts that change what the next answer will be.
 
-    The composer draws the status line on every keystroke, so printing it here
-    too just duplicates it a few rows up. The mascot lives in `tico
-    version` and in the README: three rows of Block Elements read as a character
-    in a rendered image, but in a terminal font they fuse into a smudge, and a
-    smudge is a worse greeting than no greeting.
+    The mascot used to live here and was removed for a good reason: three rows
+    of Block Elements read as a character in a rendered image and fuse into a
+    smudge in a terminal font. The wordmark avoids that by using two-column
+    strokes, which stay separable at any sane font size - the lesson was about
+    stroke width, not about having a mark at all.
+
+    What sits beside it is chosen by the same rule as the desktop top bar:
+    only state that changes the meaning of the next answer. The version,
+    because a bug report without it is a guess; the routing mode and the
+    model, because a local 7B and a cloud model are not the same claim.
+
+    A narrow terminal gets the one-line form. Wrapping block letters turns a
+    mark into noise, and the facts matter more than the decoration.
     """
     if not ctx.stdout_tty:
         return
 
     _refresh_status_cache(state)
-    ctx.out.print(
-        t("chat.banner", version=__version__, mode=ctx.sym.bullet)
-    )
+
+    rows = wordmark()
+    if ctx.tier == "narrow" or ctx.out.width < len(rows[0]) + 34:
+        ctx.out.print(t("chat.banner", version=__version__, mode=ctx.sym.bullet))
+        ctx.out.print()
+        return
+
+    facts = [
+        f"[strong]v{__version__}[/strong] [muted]{ctx.sym.bullet}[/muted] "
+        f"[muted]{t('chat.header_mode', mode=state.mode)}[/muted]",
+        f"[muted]{t('chat.header_model', model=state.local_label)}[/muted]",
+        f"[muted]{t('chat.header_help')}[/muted]",
+    ]
+
+    # The mark is four rows and the facts are three: the blank pairs with the
+    # letters' bottom row, which keeps the text block optically centred.
+    facts.append("")
+
+    for row, fact in zip(rows, facts, strict=True):
+        ctx.out.print(f"[accent.bold]{row}[/accent.bold]   {fact}")
     ctx.out.print()
 
 

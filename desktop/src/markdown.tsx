@@ -1,7 +1,16 @@
+import type { UiCopy } from "./i18n";
 import { Fragment, ReactNode, useEffect, useState } from "react";
 import { CheckIcon, CopyIcon } from "./icons";
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+function CodeBlock({
+  lang,
+  code,
+  copy,
+}: {
+  lang: string;
+  code: string;
+  copy: UiCopy;
+}) {
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
@@ -17,10 +26,10 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   return (
     <div className="code-block">
       <div className="code-block-bar">
-        <span>{lang || "código"}</span>
+        <span>{lang || copy.chat.codeFallback}</span>
         <button type="button" className="code-copy-btn" onClick={handleCopy}>
           {copied ? <CheckIcon /> : <CopyIcon />}
-          {copied ? "Copiado" : "Copiar"}
+          {copied ? copy.chat.copied : copy.chat.copy}
         </button>
       </div>
       <pre className="code-pre">
@@ -377,16 +386,18 @@ export function MarkdownProse({
   content,
   streaming,
   holding = false,
+  copy,
 }: {
   content: string;
   streaming: boolean;
   holding?: boolean;
+  copy: UiCopy;
 }) {
   if (!content) {
     return (
       <div className="prose">
         <p className="prose-paragraph prose-waiting">
-          {streaming ? "Aguardando primeiro token..." : ""}
+          {streaming ? copy.chat.waitingFirstToken : ""}
         </p>
       </div>
     );
@@ -427,7 +438,9 @@ export function MarkdownProse({
           }
 
           case "code":
-            return <CodeBlock key={key} lang={block.lang} code={block.code} />;
+            return (
+              <CodeBlock key={key} lang={block.lang} code={block.code} copy={copy} />
+            );
 
           case "hr":
             return <hr key={key} className="prose-hr" />;

@@ -1,3 +1,21 @@
+/*
+ * Token lexicon.
+ *
+ * Tokens are named for the ROLE they play, never for the colour that fills
+ * them: `--accent`, not `--cobalt`. The distinction matters the first time the
+ * brand moves - a rule reading `var(--cobalt)` becomes a lie the moment the
+ * accent turned teal, while `var(--accent)` stayed true and changed in one
+ * line per theme - which is exactly what happened.
+ *
+ * The role names match the terminal's own theme (tico_llm/cli/theme.py:
+ * accent, ok, warn, err, muted, strong), so the two interfaces describe the
+ * same palette in the same words without sharing a line of code. That shared
+ * vocabulary is what keeps desktop and terminal from drifting apart.
+ *
+ * Surfaces form an elevation scale, lowest to highest: --chassis-bg (the frame
+ * behind everything), --canvas-bg (the floating sheet), --surface-subtle,
+ * --surface-elevated. Hairlines follow the same ladder.
+ */
 :root {
   color-scheme: light;
 
@@ -16,25 +34,25 @@
 
   --ink: #141921;
   --ink-secondary: #384454;
-  --muted: #647285;
+  --muted: #5a6878;
 
-  --cobalt: #2563eb;
-  --cobalt-btn: #2563eb;
-  --cobalt-hover: #1d4fd8;
-  --cobalt-tint: #e8effd;
-  --cobalt-ring: rgba(37, 99, 235, 0.18);
-  --meter-planned-bg: rgba(37, 99, 235, 0.22);
+  --accent: #0f766e;
+  --accent-solid: #0f766e;
+  --accent-hover: #115e59;
+  --accent-tint: #e3f3f1;
+  --accent-ring: rgba(15, 118, 110, 0.18);
+  --meter-planned-bg: rgba(15, 118, 110, 0.22);
 
-  --moss: #177a48;
-  --moss-tint: #e6f4ec;
+  --ok: #177a48;
+  --ok-tint: #e6f4ec;
 
-  --amber: #b86b11;
-  --amber-tint: #fbf1e3;
+  --warn: #b86b11;
+  --warn-tint: #fbf1e3;
 
-  --crimson: #c53333;
-  --crimson-border: #e2b4b4;
-  --crimson-tint: #fceaea;
-  --crimson-ink: #7f1d1d;
+  --err: #c53333;
+  --err-border: #e2b4b4;
+  --err-tint: #fceaea;
+  --err-ink: #7f1d1d;
 
   --scroll-thumb: rgba(15, 23, 42, 0.2);
 
@@ -76,23 +94,23 @@
   --ink-secondary: #b8c3d1;
   --muted: #8493a6;
 
-  --cobalt: #5f95ff;
-  --cobalt-btn: #2563eb;
-  --cobalt-hover: #3b76f6;
-  --cobalt-tint: rgba(95, 149, 255, 0.16);
-  --cobalt-ring: rgba(95, 149, 255, 0.24);
-  --meter-planned-bg: rgba(95, 149, 255, 0.28);
+  --accent: #2dd4bf;
+  --accent-solid: #0f766e;
+  --accent-hover: #5eead4;
+  --accent-tint: rgba(45, 212, 191, 0.16);
+  --accent-ring: rgba(45, 212, 191, 0.24);
+  --meter-planned-bg: rgba(45, 212, 191, 0.28);
 
-  --moss: #48c783;
-  --moss-tint: rgba(72, 199, 131, 0.15);
+  --ok: #48c783;
+  --ok-tint: rgba(72, 199, 131, 0.15);
 
-  --amber: #e6a24c;
-  --amber-tint: rgba(230, 162, 76, 0.16);
+  --warn: #e6a24c;
+  --warn-tint: rgba(230, 162, 76, 0.16);
 
-  --crimson: #f06a6a;
-  --crimson-border: #6e3030;
-  --crimson-tint: rgba(240, 106, 106, 0.15);
-  --crimson-ink: #fca5a5;
+  --err: #f06a6a;
+  --err-border: #6e3030;
+  --err-tint: rgba(240, 106, 106, 0.15);
+  --err-ink: #fca5a5;
 
   --scroll-thumb: rgba(255, 255, 255, 0.18);
 
@@ -128,7 +146,7 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--cobalt);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -221,94 +239,185 @@ textarea {
 .brand-mark {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   margin: 0;
   line-height: 0;
 }
 
+.brand-word {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
 .brand-logo {
   display: block;
-  height: 56px;
+  /* Down from 56px: in the rail the mark was the page's banner, in the bar it
+     sits beside the name and must not out-shout it. The art is 88x60 flat
+     pixels, so nearest-neighbour keeps the edges square instead of letting
+     the browser smear them into a gradient. */
+  height: 22px;
   width: auto;
+  image-rendering: pixelated;
 }
 
-/* Primary navigation list */
-.rail-nav {
+/* Local files: named, not counted.
+
+   The list is capped at four rows in the component, and the rail is a column
+   that must still fit history below it - an unbounded list here would push
+   the footer off the bottom on a short window, which is where the two
+   set-up destinations live. */
+.rail-files {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 2px 4px 10px;
+  flex-shrink: 0;
 }
 
-.rail-tab {
-  position: relative;
+.rail-files-manage {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-control);
+}
+
+.rail-files-manage:hover {
+  background: var(--accent-tint);
+}
+
+.rail-files-empty {
+  margin: 2px 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.rail-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-file-chip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.rail-file-chip svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.rail-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-files-more {
+  align-self: flex-start;
+  margin-left: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.rail-files-more:hover {
+  color: var(--accent);
+}
+
+/* States what the next answer does with these files - the question the old
+   "2 ativos" left the reader to guess. Off is the quiet default; on is the
+   claim the product is making, so only that one is coloured. */
+.rail-files-state {
+  margin: 4px 8px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rail-files-state-on {
+  color: var(--ok);
+  font-weight: 500;
+}
+
+/* The two set-up destinations, at the bottom where a weekly visit belongs. */
+.rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.rail-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   width: 100%;
-  padding: 9px 10px;
-  border: 1px solid transparent;
+  padding: 7px 9px;
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   transition:
     background-color var(--ease),
-    border-color var(--ease),
     color var(--ease);
 }
 
-.rail-tab:hover {
+.rail-footer-row:hover {
   background: var(--surface-hover);
   color: var(--ink);
 }
 
-.rail-tab-active {
-  background: var(--surface-elevated);
-  border-color: var(--hairline);
-  color: var(--ink);
+.rail-footer-row-active {
+  background: var(--accent-tint);
+  color: var(--accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
-:root[data-theme="dark"] .rail-tab-active {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+.rail-footer-row svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
-.rail-tab-icon {
-  display: inline-flex;
-  color: var(--muted);
-  transition: color var(--ease);
-}
-
-.rail-tab:hover .rail-tab-icon,
-.rail-tab-active .rail-tab-icon {
-  color: var(--cobalt);
-}
-
-.rail-tab-label {
+.rail-footer-label {
   flex: 1;
-  min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rail-count {
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+.rail-footer-size {
   color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 
-.rail-tab-active .rail-count {
-  background: var(--cobalt-tint);
-  color: var(--cobalt);
+.rail-footer-row-active .rail-footer-size {
+  color: var(--accent);
 }
 
 /* Conversation history section */
@@ -357,7 +466,7 @@ textarea {
 .new-conv-btn:hover {
   border-color: var(--hairline-strong);
   background: var(--surface-hover);
-  color: var(--cobalt);
+  color: var(--accent);
 }
 
 .history-list {
@@ -435,8 +544,8 @@ textarea {
 }
 
 .history-delete:hover {
-  color: var(--crimson);
-  background: var(--crimson-tint);
+  color: var(--err);
+  background: var(--err-tint);
 }
 
 /* Signature element: Swap-Safety Memory Gauge */
@@ -468,7 +577,7 @@ textarea {
 }
 
 .meter-title svg {
-  color: var(--cobalt);
+  color: var(--accent);
 }
 
 .meter-backend {
@@ -514,7 +623,7 @@ textarea {
 .meter-fill-active {
   height: 100%;
   border-radius: var(--radius-pill) 0 0 var(--radius-pill);
-  background: var(--cobalt);
+  background: var(--accent);
   transition: width 220ms ease-out;
 }
 
@@ -522,7 +631,7 @@ textarea {
   height: 100%;
   border-radius: var(--radius-pill) 0 0 var(--radius-pill);
   background: var(--meter-planned-bg);
-  border-right: 1px dashed var(--cobalt);
+  border-right: 1px dashed var(--accent);
   transition: width 220ms ease-out;
 }
 
@@ -561,7 +670,7 @@ textarea {
 .meter-fill-download {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--cobalt);
+  background: var(--accent);
   /* Matches .meter-fill-planned: the bar must not appear to jump between
      polls, which at one second apart would read as instability. */
   transition: width 220ms ease-out;
@@ -614,26 +723,26 @@ textarea {
 }
 
 .action-btn-primary {
-  background: var(--cobalt-btn);
-  border-color: var(--cobalt-btn);
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
   color: #ffffff;
 }
 
 .action-btn-primary:hover:not(:disabled) {
-  background: var(--cobalt-hover);
-  border-color: var(--cobalt-hover);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
   color: #ffffff;
 }
 
 .action-btn-danger {
-  color: var(--crimson);
-  border-color: var(--crimson-border);
+  color: var(--err);
+  border-color: var(--err-border);
   background: var(--surface-elevated);
 }
 
 .action-btn-danger:hover:not(:disabled) {
-  background: var(--crimson-tint);
-  border-color: var(--crimson);
+  background: var(--err-tint);
+  border-color: var(--err);
 }
 
 .action-btn:disabled {
@@ -667,54 +776,282 @@ textarea {
   flex-shrink: 0;
 }
 
-.route-switch {
+/* The routing badge: a statement of where answers come from, that opens
+   the three choices. It replaced three permanent pills, which spent the
+   width of the bar on a setting most users choose once. */
+.route-badge-wrap {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
 }
 
-.route-option {
+.route-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
-  border: 1px solid transparent;
+  padding: 5px 10px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--muted);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--ease),
-    color var(--ease),
-    box-shadow var(--ease);
+    color var(--ease);
 }
 
-.route-option:hover {
+.route-badge:hover {
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
-.route-option-active {
+/* Fully local is the mode the product is built to defend, so it is the only
+   one the badge colours. Marking all three would make the colour mean
+   "a mode is set", which the badge already says by existing. */
+.route-badge-local {
+  border-color: var(--ok);
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+
+.route-badge-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
   background: var(--surface-elevated);
+  box-shadow: var(--shadow-canvas);
+}
+
+.route-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-badge-row:hover {
+  background: var(--surface-hover);
+}
+
+.route-badge-row-active {
+  background: var(--accent-tint);
+  color: var(--accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-:root[data-theme="dark"] .route-option-active {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-
-.route-option-active svg {
-  color: var(--cobalt);
 }
 
 /* Accessible document toggle switch */
+/* The model name, beside the wordmark, as the mockup places it.
+
+   max-width plus ellipsis is deliberate: model ids run long
+   (Qwen2.5-14B-Instruct-Q4_K_M) and an unbounded trigger would push the
+   routing switch off a narrow window. The full name is in the menu. */
+.model-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.model-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 300px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--ease),
+    border-color var(--ease);
+}
+
+.model-picker-trigger:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--hairline);
+}
+
+.model-picker-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.model-picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Loaded, as a dot rather than a word: the state is binary and permanent,
+   and a label here would repeat what the memory chip already says. */
+.model-picker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+
+.model-picker-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 380px;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-canvas);
+}
+
+.model-picker-heading {
+  margin: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.model-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-picker-row:hover {
+  background: var(--surface-hover);
+}
+
+.model-picker-row-active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+/* The name yields before the tag and the size do: those two are short and
+   fixed, while a model id can be any length, so letting it ellipsis keeps
+   every row one line tall regardless of what the catalogue adds. */
+.model-picker-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.model-picker-tag {
+  flex-shrink: 0;
+}
+
+.model-picker-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.model-picker-row-size {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.model-picker-row-danger {
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  color: var(--err);
+}
+
+.instrument-left,
+.instrument-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The memory reading, compressed to a chip.
+
+   Tabular figures are not decoration here: the number changes while a model
+   loads, and proportional digits make the whole chip jitter left and right as
+   it counts, which reads as instability in the thing being measured.
+
+   The verdict is in the colour and in the title text both. Colour alone would
+   put the one state that matters - "this will swap" - out of reach of a
+   red-green deficit, and this chip exists precisely to carry that state. */
+.vram-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.vram-chip svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.75;
+}
+
+.vram-chip-tight {
+  border-color: var(--warn);
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.vram-chip-over {
+  border-color: var(--err);
+  background: var(--err-tint);
+  color: var(--err);
+}
+
+.vram-chip-tight svg,
+.vram-chip-over svg {
+  opacity: 1;
+}
+
 .doc-switch {
   display: inline-flex;
   align-items: center;
@@ -752,7 +1089,7 @@ textarea {
 }
 
 .switch-track-on {
-  background: var(--cobalt-btn);
+  background: var(--accent-solid);
 }
 
 .switch-thumb {
@@ -794,10 +1131,10 @@ textarea {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
-  border: 1px solid var(--crimson-border);
+  border: 1px solid var(--err-border);
   border-radius: var(--radius-panel);
-  background: var(--crimson-tint);
-  color: var(--crimson-ink);
+  background: var(--err-tint);
+  color: var(--err-ink);
   font-size: 13px;
 }
 
@@ -846,7 +1183,7 @@ textarea {
 }
 
 .starter-row:hover {
-  border-color: var(--cobalt);
+  border-color: var(--accent);
   background: var(--surface-elevated);
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
   color: var(--ink);
@@ -854,7 +1191,7 @@ textarea {
 
 .starter-icon {
   display: inline-flex;
-  color: var(--cobalt);
+  color: var(--accent);
 }
 
 .starter-label {
@@ -925,14 +1262,14 @@ textarea {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--moss);
+  background: var(--ok);
 }
 
 .engine-pip-cloud {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--cobalt);
+  background: var(--accent);
 }
 
 .provenance-mono {
@@ -945,8 +1282,8 @@ textarea {
 .fallback-flag {
   padding: 2px 9px;
   border-radius: var(--radius-pill);
-  background: var(--amber-tint);
-  color: var(--amber);
+  background: var(--warn-tint);
+  color: var(--warn);
   font-size: 11px;
   font-weight: 500;
 }
@@ -1009,13 +1346,13 @@ textarea {
 }
 
 .prose-link {
-  color: var(--cobalt);
+  color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .prose-link:hover {
-  color: var(--cobalt-hover);
+  color: var(--accent-hover);
 }
 
 .prose-ol,
@@ -1134,7 +1471,7 @@ textarea {
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: var(--cobalt);
+  color: var(--accent);
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 500;
@@ -1145,7 +1482,7 @@ textarea {
 }
 
 .code-copy-btn:hover {
-  background: var(--cobalt-tint);
+  background: var(--accent-tint);
 }
 
 .code-pre {
@@ -1181,27 +1518,202 @@ textarea {
   gap: 8px;
 }
 
-.source-excerpt {
+/* Memory fit: the border carries the verdict, so the state is readable
+   without parsing two decimal numbers. `tight` is not a warning about a
+   mistake - it is a warning that the context window has nowhere to grow. */
+.swap-meter-tight {
+  border-color: var(--warn);
+}
+
+.swap-meter-tight .meter-fill-active,
+.swap-meter-tight .meter-fill-planned {
+  background: var(--warn);
+}
+
+.swap-meter-over {
+  border-color: var(--err);
+}
+
+.swap-meter-over .meter-fill-active,
+.swap-meter-over .meter-fill-planned {
+  background: var(--err);
+}
+
+/* The verdict says why the meter changed colour. A bar that turns red
+   without a sentence makes the user guess which number is the problem. */
+.meter-verdict {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+.swap-meter-over .meter-verdict {
+  color: var(--err);
+}
+
+/* Loading: the model is being read into memory, which can take a minute on a
+   7B. A still meter during that minute reads as a frozen app. */
+.swap-meter-busy .meter-track {
+  animation: meter-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes meter-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* Citation card: the evidence for an answer about the user's own documents.
+   The quote carries an accent edge so the verbatim text is distinguishable
+   from the answer at a glance - a passage that looks like prose invites being
+   read as the model's words. */
+.citation-card {
   padding: 11px 13px;
   border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--surface-subtle);
+  position: relative;
 }
 
-.source-excerpt-head {
+.citation-head {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.citation-source {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
+  cursor: pointer;
+  text-align: left;
 }
 
-.source-excerpt-text {
-  font-size: 12px;
+.citation-source:hover .citation-title {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.citation-locator {
+  font-weight: 500;
   color: var(--muted);
+}
+
+.citation-method {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.citation-excerpt {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent-ring);
+  font-size: 12px;
+  color: var(--ink-secondary);
   line-height: 1.5;
+}
+
+.citation-copied {
+  position: absolute;
+  top: 10px;
+  right: 13px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Message actions: revealed on hover, because actions, telemetry and
+   suggestions were competing at the same weight. Focus reveals them too, so
+   this is a visual economy and not a keyboard gate. */
+.message-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+
+.turn-assistant:hover .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+
+.message-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.message-action:hover {
+  border-color: var(--hairline-hover);
+  color: var(--ink-secondary);
+}
+
+/* Telemetry recedes: it answers "how was this made", which matters when an
+   answer looks wrong and is noise the rest of the time. */
+.provenance-line {
+  color: var(--muted);
+}
+
+/* Context panel: two facts kept apart on purpose - how many documents are
+   indexed belongs to the library, whether they are consulted belongs to this
+   conversation, and the second can be false while the first is large. */
+.context-panel {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 28px 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  border: 1px solid var(--hairline);
+}
+
+.context-panel-on {
+  background: var(--accent-tint);
+  border-color: var(--accent-ring);
+}
+
+.context-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.context-panel-on .context-state {
+  color: var(--accent);
+}
+
+.context-names {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }
 
 /* Floating composer */
@@ -1227,9 +1739,9 @@ textarea {
 }
 
 .composer-frame:focus-within {
-  border-color: var(--cobalt);
+  border-color: var(--accent);
   box-shadow:
-    0 0 0 3px var(--cobalt-ring),
+    0 0 0 3px var(--accent-ring),
     var(--shadow-composer);
 }
 
@@ -1270,7 +1782,7 @@ textarea {
   height: 34px;
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--cobalt-btn);
+  background: var(--accent-solid);
   color: #ffffff;
   cursor: pointer;
   transition:
@@ -1280,7 +1792,7 @@ textarea {
 }
 
 .send-btn:hover:not(:disabled) {
-  background: var(--cobalt-hover);
+  background: var(--accent-hover);
 }
 
 .send-btn:active:not(:disabled) {
@@ -1423,18 +1935,18 @@ textarea {
 }
 
 .tag-safe {
-  background: var(--moss-tint);
-  color: var(--moss);
+  background: var(--ok-tint);
+  color: var(--ok);
 }
 
 .tag-warn {
-  background: var(--amber-tint);
-  color: var(--amber);
+  background: var(--warn-tint);
+  color: var(--warn);
 }
 
 .tag-risk {
-  background: var(--crimson-tint);
-  color: var(--crimson);
+  background: var(--err-tint);
+  color: var(--err);
 }
 
 .tag-neutral {
@@ -1444,8 +1956,8 @@ textarea {
 
 .tag-recommended {
   margin-left: 6px;
-  background: var(--cobalt-tint);
-  color: var(--cobalt);
+  background: var(--accent-tint);
+  color: var(--accent);
   font-size: 11px;
 }
 
@@ -1514,7 +2026,7 @@ textarea {
 
 .text-field:focus {
   outline: none;
-  border-color: var(--cobalt);
+  border-color: var(--accent);
   background: var(--canvas-bg);
 }
 
@@ -1527,7 +2039,7 @@ textarea {
 .feedback-note {
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--moss);
+  color: var(--ok);
 }
 
 /* Collapsed rail: icon-only navigation */
@@ -1545,27 +2057,25 @@ textarea {
     gap: 8px;
   }
 
-  .rail-collapsed .brand-logo {
-    height: 30px;
-  }
-
   .rail-collapsed .rail-toggle svg {
     transform: scaleX(-1);
   }
 
-  .rail-collapsed .rail-nav {
-    padding: 2px 0 10px;
+  .rail-collapsed .rail-footer {
+    padding: 8px 0;
   }
 
-  .rail-collapsed .rail-tab {
+  .rail-collapsed .rail-footer-row {
     justify-content: center;
     padding: 9px 0;
   }
 
-  .rail-collapsed .rail-tab-label,
-  .rail-collapsed .rail-count,
+  /* Collapsed, the rail keeps only what works as an icon. The file list and
+     the history are names, and a name with no room to be read is noise. */
+  .rail-collapsed .rail-footer-label,
+  .rail-collapsed .rail-footer-size,
   .rail-collapsed .rail-history-wrap,
-  .rail-collapsed .swap-meter {
+  .rail-collapsed .rail-files {
     display: none;
   }
 }
@@ -1590,22 +2100,25 @@ textarea {
   }
 
   .rail-history-wrap,
-  .swap-meter {
+  .rail-files {
     display: none;
   }
 
-  .rail-nav {
+  /* Under 960px the rail becomes a strip above the conversation, so the
+     footer lies down and scrolls sideways instead of stacking. */
+  .rail-footer {
     flex-direction: row;
     overflow-x: auto;
-    padding: 2px 2px 6px;
+    padding: 6px 2px;
+    border-top: 0;
   }
 
-  .rail-tab {
+  .rail-footer-row {
     width: auto;
     flex: 0 0 auto;
   }
 
-  .rail-tab-label {
+  .rail-footer-label {
     flex: initial;
   }
 

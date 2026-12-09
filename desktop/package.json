@@ -9,9 +9,9 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src --max-warnings 0",
+    "lint": "eslint src tests --max-warnings 0",
     "format:check": "prettier --check src",
-    "test": "tsc src/streamPacing.ts src/daemonError.ts --outDir .test-build --target es2020 --module es2020 --moduleResolution bundler --strict && node --test tests/"
+    "test": "tsc src/streamPacing.ts src/daemonError.ts src/memoryFit.ts src/contextSummary.ts src/diskUsage.ts --outDir .test-build --target es2020 --module es2020 --moduleResolution bundler --strict && node --test tests/"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

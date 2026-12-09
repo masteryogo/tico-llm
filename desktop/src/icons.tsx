@@ -457,3 +457,18 @@ export function PanelLeftIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+/** The affordance that says a control opens a menu rather than acting. */
+export function ChevronIcon(props: IconProps) {
+  return (
+    <BaseIcon size={12} {...props}>
+      <path
+        d="M4 6.2 8 10.2 12 6.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </BaseIcon>
+  );
+}

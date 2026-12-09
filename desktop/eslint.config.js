@@ -5,7 +5,10 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 
 export default tseslint.config(
-  { ignores: ["dist", "src-tauri/target"] },
+  // .test-build holds the JS that `npm test` compiles from src/ so the Node
+  // runner can import it. Linting a generated file reports the same issue
+  // twice and offers nowhere to fix it.
+  { ignores: ["dist", "src-tauri/target", ".test-build"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -25,6 +28,16 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "error",
       eqeqeq: ["error", "smart"],
       "no-console": ["warn", { allow: ["warn", "error"] }],
+    },
+  }
+,
+  {
+    // The test runner's files are Node, not browser: they read styles.css off
+    // disk and resolve paths from import.meta.url.
+    files: ["tests/**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: globals.node,
     },
   }
 );

@@ -60,6 +60,13 @@ export interface UiCopy {
     providers: string;
     collapse: string;
     expand: string;
+    //: The footer rows. "Models on disk" carries the figure the user actually
+    //: wants from that screen - how much of the drive this product is using -
+    //: so the destination states its own cost before being opened.
+    modelsOnDisk: string;
+    diskSize: (gb: string) => string;
+    settings: string;
+    backToChat: string;
   };
   history: {
     title: string;
@@ -76,6 +83,9 @@ export interface UiCopy {
     activeGb: (gb: string) => string;
     plannedGb: (gb: string) => string;
     ceiling: (safe: string, total: string) => string;
+    //: The top-bar reading: used against the safe cap, no label - the
+    //: gauge icon beside it says what the pair means.
+    chip: (used: string, cap: string) => string;
     trackTitle: (safe: string, total: string) => string;
     stoppedServer: string;
     inMemory: string;
@@ -84,6 +94,8 @@ export interface UiCopy {
     unload: string;
     load: (modelId: string) => string;
     localFallbackName: string;
+    overWarning: string;
+    tightWarning: string;
   };
   topbar: {
     routeGroupAria: string;
@@ -97,6 +109,15 @@ export interface UiCopy {
   };
   providersMap: Record<string, string>;
   connectingEngine: string;
+  modelPicker: {
+    ariaLabel: string;
+    noModel: string;
+    heading: string;
+    onDisk: (gb: string) => string;
+    //: Says the size BEFORE the click, because choosing a model that is not
+    //: on disk starts the download rather than offering it.
+    willDownload: (gb: string) => string;
+  };
   errors: {
     daemonOffline: (url: string) => string;
     retry: string;
@@ -115,6 +136,16 @@ export interface UiCopy {
     excerpt: (idx: number) => string;
     hybridMethod: string;
     bm25Method: string;
+  };
+  files: {
+    title: string;
+    manage: string;
+    empty: string;
+  };
+  context: {
+    consulted: string;
+    indexedOnly: string;
+    andMore: (count: number) => string;
   };
   composer: {
     placeholder: string;
@@ -150,6 +181,7 @@ export interface UiCopy {
     ingestDesc: string;
     ingestPlaceholder: string;
     ingestBtn: string;
+    ingesting: string;
     ingestedFeedback: (count: number) => string;
     searchHeading: string;
     searchPlaceholder: string;
@@ -231,6 +263,10 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       providers: "Provedores",
       collapse: "Recolher barra lateral",
       expand: "Expandir barra lateral",
+      modelsOnDisk: "Modelos em disco",
+      diskSize: (gb) => `${gb} GB`,
+      settings: "Configurações",
+      backToChat: "Voltar à conversa",
     },
     history: {
       title: "Histórico",
@@ -247,6 +283,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       activeGb: (gb) => `${gb} GB ativos`,
       plannedGb: (gb) => `${gb} GB previstos`,
       ceiling: (safe, total) => `teto ${safe} / ${total} GB`,
+      chip: (used, cap) => `${used} / ${cap} GB`,
       trackTitle: (safe, total) =>
         `Orçamento seguro: ${safe} GB de ${total} GB totais (faixa hachurada reservada ao sistema operacional)`,
       stoppedServer: "llama-server parado",
@@ -256,6 +293,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unload: "Descarregar da memória",
       load: (id) => `Carregar ${id}`,
       localFallbackName: "modelo local",
+      overWarning: "Não cabe no orçamento seguro — o sistema vai usar swap.",
+      tightWarning: "Cabe, mas sem folga para a janela de contexto crescer.",
     },
     topbar: {
       routeGroupAria: "Modo de roteamento",
@@ -278,6 +317,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       openrouter: "OpenRouter",
     },
     connectingEngine: "Conectando ao motor",
+    modelPicker: {
+      ariaLabel: "Modelo local ativo",
+      noModel: "Nenhum modelo",
+      heading: "Modelos locais",
+      onDisk: (gb) => `${gb} GB em disco`,
+      willDownload: (gb) => `baixar ${gb} GB`,
+    },
     errors: {
       daemonOffline: (url) =>
         `O serviço local não respondeu em ${url}. Inicie o servidor com "tico serve" no terminal.`,
@@ -318,6 +364,16 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       hybridMethod: "BM25 + vetorial",
       bm25Method: "BM25",
     },
+    files: {
+      title: "Arquivos locais",
+      manage: "Gerenciar",
+      empty: "Nenhum documento indexado ainda.",
+    },
+    context: {
+      consulted: "Consultando seus documentos",
+      indexedOnly: "No índice, fora desta resposta",
+      andMore: (n) => `e mais ${n}`,
+    },
     composer: {
       placeholder: "Escreva sua pergunta...",
       ragEmptyHint:
@@ -356,6 +412,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
         "Suporta Markdown, texto, código-fonte e PDFs (quando pypdf estiver instalado).",
       ingestPlaceholder: "Ex: C:\\Users\\voce\\Documentos\\notas",
       ingestBtn: "Indexar caminho",
+      ingesting: "Indexando...",
       ingestedFeedback: (n) => `Caminho indexado (${n} arquivo(s)).`,
       searchHeading: "Testar busca BM25",
       searchPlaceholder: "Termos para testar a recuperação...",
@@ -438,6 +495,10 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       providers: "Providers",
       collapse: "Collapse sidebar",
       expand: "Expand sidebar",
+      modelsOnDisk: "Models on disk",
+      diskSize: (gb) => `${gb} GB`,
+      settings: "Settings",
+      backToChat: "Back to the conversation",
     },
     history: {
       title: "History",
@@ -454,6 +515,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       activeGb: (gb) => `${gb} GB active`,
       plannedGb: (gb) => `${gb} GB planned`,
       ceiling: (safe, total) => `cap ${safe} / ${total} GB`,
+      chip: (used, cap) => `${used} / ${cap} GB`,
       trackTitle: (safe, total) =>
         `Safe budget: ${safe} GB of ${total} GB total RAM (hatched zone reserved for the operating system)`,
       stoppedServer: "llama-server stopped",
@@ -463,6 +525,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unload: "Unload from memory",
       load: (id) => `Load ${id}`,
       localFallbackName: "local model",
+      overWarning: "Over the safe budget - the system will swap.",
+      tightWarning: "Fits, with no room for the context window to grow.",
     },
     topbar: {
       routeGroupAria: "Routing mode",
@@ -485,6 +549,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       openrouter: "OpenRouter",
     },
     connectingEngine: "Connecting to engine",
+    modelPicker: {
+      ariaLabel: "Active local model",
+      noModel: "No model",
+      heading: "Local models",
+      onDisk: (gb) => `${gb} GB on disk`,
+      willDownload: (gb) => `download ${gb} GB`,
+    },
     errors: {
       daemonOffline: (url) =>
         `Local daemon did not respond at ${url}. Start it with "tico serve" in your terminal.`,
@@ -522,6 +593,16 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       excerpt: (idx) => `chunk ${idx}`,
       hybridMethod: "BM25 + vector",
       bm25Method: "BM25",
+    },
+    files: {
+      title: "Local files",
+      manage: "Manage",
+      empty: "No documents indexed yet.",
+    },
+    context: {
+      consulted: "Searching your documents",
+      indexedOnly: "Indexed, not used for this answer",
+      andMore: (n) => `and ${n} more`,
     },
     composer: {
       placeholder: "Ask a question...",
@@ -575,6 +656,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
         "Supports Markdown, plain text, source code, and PDFs (when pypdf is installed).",
       ingestPlaceholder: "e.g. C:\\Users\\you\\Documents\\notes",
       ingestBtn: "Index path",
+      ingesting: "Indexing...",
       ingestedFeedback: (n) => `Path indexed (${n} file(s)).`,
       searchHeading: "Test BM25 retrieval",
       searchPlaceholder: "Keywords to test local search...",

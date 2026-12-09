@@ -224,6 +224,8 @@ def test_portuguese_sentences_are_actually_translated() -> None:
         "service.next_autostart",
         "tui.cmd.mode_cloud",
         "chat.mode_usage_arg",
+        # "local" is the same word in both languages.
+        "chat.header_model",
     }
 
     untranslated = {

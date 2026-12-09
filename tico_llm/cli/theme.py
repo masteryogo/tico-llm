@@ -53,6 +53,15 @@ EXIT_UNAVAILABLE = 4
 EXIT_INTERRUPTED = 130
 
 # Disciplined semantic theme (ANSI-native so both light & dark terminals render cleanly)
+#
+# The roles here are the same words styles.css uses - accent, ok, warn, err,
+# muted, strong - so the desktop and the terminal describe one palette without
+# sharing a line of code. What they deliberately do NOT share is the value.
+# The desktop accent is teal #0f766e; this one stays the ANSI name `cyan`,
+# already the same family. Pinning the hex would be a regression dressed as
+# alignment: an ANSI name lets the user's own scheme pick the shade, while
+# truecolor overrides it and fights a light background or a custom palette.
+# Alignment is by role, not by hex.
 SEMANTIC_THEME = Theme(
     {
         "accent": "cyan",
@@ -70,6 +79,32 @@ SEMANTIC_THEME = Theme(
         "user": "bold",
     }
 )
+
+
+# --- Wordmark ---------------------------------------------------------
+# Four rows of two-column strokes. The width matters more than the height:
+# the mascot was dropped from the chat header because three rows of Block
+# Elements fuse into a smudge in a terminal font, and a one-column stroke is
+# exactly what fuses. Two columns stay separable at any sane font size.
+WORDMARK_ROWS = 4
+
+_WORDMARK_LETTERS = {
+    "T": ("██████", "  ██  ", "  ██  ", "  ██  "),
+    "I": ("██████", "  ██  ", "  ██  ", "██████"),
+    "C": ("██████", "██    ", "██    ", "██████"),
+    "O": ("██████", "██  ██", "██  ██", "██████"),
+}
+
+
+def wordmark(text: str = "TICO") -> list[str]:
+    """Render ``text`` as four rows of block letters.
+
+    Unknown characters become blank columns rather than raising: a wordmark is
+    decoration, and decoration must never be the reason a chat fails to open.
+    """
+    blank = ("      ",) * WORDMARK_ROWS
+    letters = [_WORDMARK_LETTERS.get(ch.upper(), blank) for ch in text]
+    return [" ".join(letter[row] for letter in letters) for row in range(WORDMARK_ROWS)]
 
 
 # --- Tico, the Tico mascot -------------------------------------------

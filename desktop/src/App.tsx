@@ -14,33 +14,25 @@ import {
   streamChat,
   DaemonError,
 } from "./api";
-import { MarkdownProse } from "./markdown";
+import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { VramMeter } from "./components/VramMeter";
+import { diskUsedGb } from "./diskUsage";
+import { Composer } from "./components/Composer";
+import { ContextPanel } from "./components/ContextPanel";
+import { formatProviderName } from "./providerName";
+import { MessageTurn } from "./components/MessageTurn";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
-import ticoLogo from "./assets/tico-logo.png";
 import {
-  AutoRouteIcon,
-  BookSearchIcon,
-  ChatIcon,
-  CloudIcon,
-  CpuIcon,
-  DocsIcon,
   DownloadIcon,
   FolderPlusIcon,
-  GaugeIcon,
   KeyIcon,
-  MoonIcon,
   NotePlusIcon,
-  OfflineIcon,
-  PanelLeftIcon,
   PlayIcon,
-  PlusIcon,
   PowerOffIcon,
   PromptSparkIcon,
-  ProvidersIcon,
   RefreshIcon,
   SearchIcon,
-  SendIcon,
-  SunIcon,
   TrashIcon,
 } from "./icons";
 
@@ -91,11 +83,6 @@ function readInitialRailCollapsed(): boolean {
 }
 
 /** Display name for a routing provider, falling back to the raw id. */
-function formatProviderName(copy: UiCopy, raw?: string | null): string {
-  if (!raw) return copy.connectingEngine;
-  return copy.providersMap[raw] ?? raw;
-}
-
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
@@ -121,6 +108,7 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
 
   // RAG workbench state
+  const [ingesting, setIngesting] = useState(false);
   const [ragPath, setRagPath] = useState("");
   const [ragNoteTitle, setRagNoteTitle] = useState("");
   const [ragNoteText, setRagNoteText] = useState("");
@@ -395,14 +383,20 @@ export default function App() {
   async function handleIngestPath() {
     if (!ragPath.trim()) return;
     setError(null);
+    // The daemon's ingest endpoint blocks until the whole path is indexed and
+    // reports nothing in between, so the only honest signal is "working" -
+    // a percentage here would be invented.
+    setIngesting(true);
     try {
       const res = await api.ingestPath(ragPath.trim(), true);
       setRagPath("");
-      setRagFeedback(`Caminho indexado (${res.ingested} arquivo(s)).`);
+      setRagFeedback(copy.ragView.ingestedFeedback(res.ingested));
       setTimeout(() => setRagFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
       setError(describeError(e, copy));
+    } finally {
+      setIngesting(false);
     }
   }
 
@@ -457,6 +451,9 @@ export default function App() {
   const localReady = status?.local_runtime.state === "ready";
   const activeLocalModel = status?.local_runtime.model_id;
   const chatCatalog = catalog.filter((c) => c.model.role !== "embedding");
+  const diskUsed = diskUsedGb(
+    catalog.map((c) => ({ downloaded: c.downloaded, sizeGb: c.model.size_gb }))
+  );
   const configuredCloudCount =
     status?.providers.filter((p) => p.name !== "local" && p.configured).length ?? 0;
 
@@ -483,275 +480,46 @@ export default function App() {
 
   return (
     <div className={`shell ${railCollapsed ? "rail-collapsed" : ""}`}>
-      <aside className="rail" id="tico-rail">
-        <div className="rail-top">
-          <h1 className="brand-mark">
-            <img className="brand-logo" src={ticoLogo} alt="Tico" />
-          </h1>
-          <div className="rail-top-actions">
-            <button
-              type="button"
-              className="theme-toggle rail-toggle"
-              aria-label={railCollapsed ? copy.nav.expand : copy.nav.collapse}
-              aria-expanded={!railCollapsed}
-              aria-controls="tico-rail"
-              title={railCollapsed ? copy.nav.expand : copy.nav.collapse}
-              onClick={() => setRailCollapsed((prev) => !prev)}
-            >
-              <PanelLeftIcon />
-            </button>
-            <button
-              type="button"
-              className="theme-toggle"
-              aria-label={
-                theme === "dark" ? copy.topbar.switchToLight : copy.topbar.switchToDark
-              }
-              title={theme === "dark" ? copy.topbar.lightTitle : copy.topbar.darkTitle}
-              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-            >
-              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-            </button>
-            <button
-              type="button"
-              className="theme-toggle lang-toggle"
-              aria-label={copy.topbar.switchLangTitle}
-              title={copy.topbar.switchLangTitle}
-              onClick={() => setLocale((prev) => (prev === "pt-BR" ? "en" : "pt-BR"))}
-            >
-              {locale === "pt-BR" ? "EN" : "PT"}
-            </button>
-          </div>
-        </div>
-
-        <nav className="rail-nav" aria-label={copy.nav.ariaLabel}>
-          <button
-            type="button"
-            className={`rail-tab ${tab === "chat" ? "rail-tab-active" : ""}`}
-            title={copy.nav.chat}
-            aria-current={tab === "chat" ? "page" : undefined}
-            onClick={() => setTab("chat")}
-          >
-            <span className="rail-tab-icon">
-              <ChatIcon />
-            </span>
-            <span className="rail-tab-label">{copy.nav.chat}</span>
-            <span className="rail-count">{conversations.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`rail-tab ${tab === "models" ? "rail-tab-active" : ""}`}
-            title={copy.nav.models}
-            aria-current={tab === "models" ? "page" : undefined}
-            onClick={() => setTab("models")}
-          >
-            <span className="rail-tab-icon">
-              <CpuIcon />
-            </span>
-            <span className="rail-tab-label">{copy.nav.models}</span>
-            <span className="rail-count">{chatCatalog.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`rail-tab ${tab === "rag" ? "rail-tab-active" : ""}`}
-            title={copy.nav.rag}
-            aria-current={tab === "rag" ? "page" : undefined}
-            onClick={() => setTab("rag")}
-          >
-            <span className="rail-tab-icon">
-              <DocsIcon />
-            </span>
-            <span className="rail-tab-label">{copy.nav.rag}</span>
-            <span className="rail-count">{documents.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`rail-tab ${tab === "providers" ? "rail-tab-active" : ""}`}
-            title={copy.nav.providers}
-            aria-current={tab === "providers" ? "page" : undefined}
-            onClick={() => setTab("providers")}
-          >
-            <span className="rail-tab-icon">
-              <ProvidersIcon />
-            </span>
-            <span className="rail-tab-label">{copy.nav.providers}</span>
-            <span className="rail-count">{configuredCloudCount}/3</span>
-          </button>
-        </nav>
-
-        <div className="rail-history-wrap">
-          <div className="rail-section-bar">
-            <span className="rail-section-title">{copy.history.title}</span>
-            <button
-              type="button"
-              className="new-conv-btn"
-              onClick={createNewConversation}
-            >
-              <PlusIcon />
-              {copy.history.defaultTitle}
-            </button>
-          </div>
-
-          <div className="history-list">
-            {conversations.length === 0 && (
-              <div className="history-empty">{copy.history.empty}</div>
-            )}
-            {conversations.map((c) => (
-              <div
-                key={c.id}
-                className={`history-row ${activeConvId === c.id ? "history-row-active" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="history-select"
-                  onClick={() => selectConversation(c.id)}
-                >
-                  {c.title}
-                </button>
-                <button
-                  type="button"
-                  className="history-delete"
-                  aria-label={`Excluir conversa ${c.title}`}
-                  title={copy.history.deleteTitle}
-                  onClick={() => removeConversation(c.id)}
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <section className="swap-meter" aria-label={copy.meter.ariaLabel}>
-          <div className="meter-header">
-            <span className="meter-title">
-              <GaugeIcon />
-              {copy.meter.title}
-            </span>
-            <span className="meter-backend">
-              {status ? status.hardware.best_backend : copy.meter.noReading}
-            </span>
-          </div>
-
-          <div className="meter-readout">
-            <span className="meter-primary-num">
-              {localReady
-                ? `${activeRssGb.toFixed(2)} GB ativos`
-                : status
-                  ? `${plannedRamGb.toFixed(2)} GB previstos`
-                  : "0.00 GB"}
-            </span>
-            <span className="meter-ceiling-num">
-              teto {safeCeiling.toFixed(1)} / {ramTotal.toFixed(1)} GB
-            </span>
-          </div>
-
-          <div
-            className="meter-track"
-            title={copy.meter.trackTitle(safeCeiling.toFixed(2), ramTotal.toFixed(2))}
-          >
-            {localReady ? (
-              <div className="meter-fill-active" style={{ width: `${activeFillPct}%` }} />
-            ) : (
-              <div
-                className="meter-fill-planned"
-                style={{ width: `${plannedFillPct}%` }}
-              />
-            )}
-            <div className="meter-reserve-zone" style={{ width: `${reservePct}%` }} />
-          </div>
-
-          {download && (
-            <div className="meter-download">
-              <div className="meter-download-label">
-                <span>{download.model_id}</span>
-                <span>
-                  {downloadPct !== null
-                    ? `${downloadPct.toFixed(0)}%`
-                    : `${(download.downloaded_bytes / 1e9).toFixed(2)} GB`}
-                </span>
-              </div>
-              <div className="meter-track">
-                {/* No content-length means no honest percentage: an invented
-                    bar reads as a stuck one, so show bytes instead. */}
-                <div
-                  className="meter-fill-download"
-                  style={{ width: `${downloadPct ?? 0}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="meter-caption">
-            <span className="meter-model-id">
-              {localReady
-                ? activeLocalModel
-                : (status?.recommended.model.id ?? copy.meter.stoppedServer)}
-            </span>
-            <span>{localReady ? copy.meter.inMemory : copy.meter.stopped}</span>
-          </div>
-
-          <button
-            type="button"
-            className={`action-btn ${localReady ? "action-btn-danger" : "action-btn-primary"}`}
-            disabled={!status || busyLocal}
-            onClick={() => toggleLocalRuntime()}
-          >
-            {localReady ? <PowerOffIcon /> : <PlayIcon />}
-            {busyLocal
-              ? copy.meter.preparing
-              : localReady
-                ? copy.meter.unload
-                : `Carregar ${status?.recommended.model.id ?? copy.meter.localFallbackName}`}
-          </button>
-        </section>
-      </aside>
+      <Sidebar
+        copy={copy}
+        locale={locale}
+        setLocale={setLocale}
+        theme={theme}
+        setTheme={setTheme}
+        railCollapsed={railCollapsed}
+        setRailCollapsed={setRailCollapsed}
+        tab={tab}
+        setTab={setTab}
+        diskUsedGb={diskUsed}
+        documents={documents}
+        useRag={useRag}
+        configuredCloudCount={configuredCloudCount}
+        conversations={conversations}
+        activeConvId={activeConvId}
+        createNewConversation={createNewConversation}
+        selectConversation={selectConversation}
+        removeConversation={removeConversation}
+      />
 
       <main className="workspace">
-        <header className="instrument-bar">
-          <div
-            className="route-switch"
-            role="group"
-            aria-label={copy.topbar.routeGroupAria}
-          >
-            {(["local", "auto", "cloud_free"] as RoutingMode[]).map((m) => {
-              const active = mode === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  className={`route-option ${active ? "route-option-active" : ""}`}
-                  aria-pressed={active}
-                  onClick={() => changeMode(m)}
-                >
-                  {m === "local" ? (
-                    <OfflineIcon />
-                  ) : m === "auto" ? (
-                    <AutoRouteIcon />
-                  ) : (
-                    <CloudIcon />
-                  )}
-                  {copy.topbar.modes[m]}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={useRag}
-            className="doc-switch"
-            onClick={() => setUseRag((v) => !v)}
-          >
-            <span className="doc-switch-icon">
-              <BookSearchIcon />
-            </span>
-            <span>Consultar documentos ({documents.length})</span>
-            <span className={`switch-track ${useRag ? "switch-track-on" : ""}`}>
-              <span className="switch-thumb" />
-            </span>
-          </button>
-        </header>
+        <TopBar
+          copy={copy}
+          mode={mode}
+          changeMode={changeMode}
+          useRag={useRag}
+          setUseRag={setUseRag}
+          documents={documents}
+          localReady={localReady}
+          activeRssGb={activeRssGb}
+          plannedRamGb={plannedRamGb}
+          safeCeiling={safeCeiling}
+          hasReading={status !== null}
+          chatCatalog={chatCatalog}
+          activeLocalModel={activeLocalModel}
+          recommendedId={status?.recommended.model.id ?? null}
+          busyLocal={busyLocal}
+          toggleLocalRuntime={toggleLocalRuntime}
+        />
 
         <section className="stage">
           <div className="stage-inner">
@@ -808,73 +576,14 @@ export default function App() {
                 ) : (
                   <div className="turn-stream">
                     {messages.map((m, idx) =>
-                      m.role === "user" ? (
-                        <div key={idx} className="turn-user">
-                          {m.content}
-                        </div>
-                      ) : (
-                        <article key={idx} className="turn-assistant">
-                          <div className="provenance-line">
-                            <span className="provenance-engine">
-                              <span
-                                className={
-                                  m.provider === "local"
-                                    ? "engine-pip-local"
-                                    : "engine-pip-cloud"
-                                }
-                              />
-                              {formatProviderName(copy, m.provider)}
-                            </span>
-                            {m.model && (
-                              <span className="provenance-mono">{m.model}</span>
-                            )}
-                            {m.latency_ms ? (
-                              <span className="provenance-mono">
-                                {m.latency_ms.toFixed(0)} ms
-                              </span>
-                            ) : null}
-                            {m.fallback_used && (
-                              <span className="fallback-flag">
-                                {copy.chat.fallback429}
-                              </span>
-                            )}
-                          </div>
-
-                          <MarkdownProse
-                            content={m.content}
-                            streaming={sending && idx === messages.length - 1}
-                            holding={holding && idx === messages.length - 1}
-                          />
-
-                          {m.rag_sources && m.rag_sources.length > 0 && (
-                            <details className="sources-disclosure">
-                              <summary className="sources-summary">
-                                Fontes locais consultadas ({m.rag_sources.length})
-                              </summary>
-                              <div className="sources-list">
-                                {m.rag_sources.map((s) => (
-                                  <div key={s.chunk_id} className="source-excerpt">
-                                    <div className="source-excerpt-head">
-                                      <span>
-                                        {s.title} (trecho {s.chunk_index + 1})
-                                      </span>
-                                      <span className="provenance-mono">
-                                        {s.method === "hybrid"
-                                          ? copy.chat.hybridMethod
-                                          : copy.chat.bm25Method}{" "}
-                                        ({s.score})
-                                      </span>
-                                    </div>
-                                    <div className="source-excerpt-text">
-                                      {s.content.slice(0, 260)}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          )}
-                        </article>
-                      )
+                      <MessageTurn
+                        key={idx}
+                        copy={copy}
+                        message={m}
+                        isLast={idx === messages.length - 1}
+                        sending={sending}
+                        holding={holding}
+                      />
                     )}
                     <div ref={endRef} />
                   </div>
@@ -890,6 +599,24 @@ export default function App() {
                     {copy.modelsView.subtitle(safeCeiling.toFixed(2))}
                   </p>
                 </div>
+
+                <VramMeter
+                  copy={copy}
+                  status={status}
+                  localReady={localReady}
+                  busyLocal={busyLocal}
+                  toggleLocalRuntime={toggleLocalRuntime}
+                  activeLocalModel={activeLocalModel}
+                  activeRssGb={activeRssGb}
+                  plannedRamGb={plannedRamGb}
+                  safeCeiling={safeCeiling}
+                  ramTotal={ramTotal}
+                  activeFillPct={activeFillPct}
+                  plannedFillPct={plannedFillPct}
+                  reservePct={reservePct}
+                  download={download}
+                  downloadPct={downloadPct}
+                />
 
                 <div className="ledger">
                   <div className="ledger-head models-columns">
@@ -960,7 +687,7 @@ export default function App() {
                               onClick={() => toggleLocalRuntime()}
                             >
                               <PowerOffIcon />
-                              Descarregar
+                              {copy.modelsView.unloadShort}
                             </button>
                           ) : (
                             <button
@@ -1005,9 +732,11 @@ export default function App() {
                         type="button"
                         className="action-btn action-btn-primary"
                         onClick={handleIngestPath}
+                        disabled={ingesting}
+                        aria-busy={ingesting}
                       >
                         <FolderPlusIcon />
-                        Indexar caminho
+                        {ingesting ? copy.ragView.ingesting : copy.ragView.ingestBtn}
                       </button>
                     </div>
 
@@ -1030,7 +759,7 @@ export default function App() {
                         onClick={handleSearchRag}
                       >
                         <SearchIcon />
-                        Buscar
+                        {copy.ragView.searchBtn}
                       </button>
                     </div>
 
@@ -1078,7 +807,7 @@ export default function App() {
                         onClick={handleIngestNote}
                       >
                         <NotePlusIcon />
-                        Salvar nota
+                        {copy.ragView.saveNoteBtn}
                       </button>
                       {ragFeedback && (
                         <span className="feedback-note">{ragFeedback}</span>
@@ -1097,8 +826,7 @@ export default function App() {
                   {documents.length === 0 ? (
                     <div className="ledger-row">
                       <span className="cell-note">
-                        Nenhum documento indexado. Adicione um caminho ou salve uma nota
-                        acima.
+                        {copy.ragView.emptyDocs}
                       </span>
                     </div>
                   ) : (
@@ -1121,7 +849,7 @@ export default function App() {
                             }}
                           >
                             <TrashIcon />
-                            Remover
+                            {copy.ragView.removeBtn}
                           </button>
                         </div>
                       </div>
@@ -1240,7 +968,7 @@ export default function App() {
                       onClick={handleSaveKeys}
                     >
                       <KeyIcon />
-                      Salvar chaves
+                      {copy.providersView.saveKeysBtn}
                     </button>
                     {keysFeedback && (
                       <span className="feedback-note">{keysFeedback}</span>
@@ -1253,42 +981,20 @@ export default function App() {
         </section>
 
         {tab === "chat" && (
-          <footer className="composer-wrap">
-            <div className="composer-frame">
-              <textarea
-                ref={composerRef}
-                rows={2}
-                className="composer-input"
-                placeholder={copy.composer.placeholder}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
-              />
-              <div className="composer-bar">
-                <span className="composer-hint">
-                  {useRag && documents.length === 0
-                    ? copy.composer.ragEmptyHint
-                    : copy.composer.shortcutHint}
-                </span>
-                <button
-                  type="button"
-                  className="send-btn"
-                  aria-label={sending ? copy.composer.sending : copy.composer.send}
-                  title={sending ? copy.composer.sending : copy.composer.send}
-                  aria-busy={sending}
-                  disabled={sending || !input.trim()}
-                  onClick={handleSend}
-                >
-                  <SendIcon />
-                </button>
-              </div>
-            </div>
-          </footer>
+          <>
+            <ContextPanel copy={copy} documents={documents} useRag={useRag} />
+
+            <Composer
+              copy={copy}
+              composerRef={composerRef}
+              input={input}
+              setInput={setInput}
+              handleSend={handleSend}
+              sending={sending}
+              useRag={useRag}
+              documents={documents}
+            />
+          </>
         )}
       </main>
     </div>

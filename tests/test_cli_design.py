@@ -395,9 +395,15 @@ def test_telemetry_only_appears_when_it_says_something_new() -> None:
     assert re.search(r"elapsed >= \d+", block), "a long wait is worth reporting too"
 
 
-def test_welcome_header_is_one_line_and_does_not_repeat_the_status_line() -> None:
-    """The composer redraws the status line on every keystroke; repeating it
-    a few rows above is the duplication users notice first."""
+def test_welcome_header_shows_the_wordmark_without_drawing_a_box() -> None:
+    """Four rows of two-column strokes, and no panel around them.
+
+    The mascot was dropped from this header because one-column Block Elements
+    fuse into a smudge in a terminal font. The wordmark answers that with
+    stroke width, not by giving up the mark - so what this guards is the
+    width, and the absence of box drawing that would turn a greeting into a
+    dialog.
+    """
     from tico_llm.cli import chat_ui as cu
 
     ctx, buf_out, _ = _tty_ctx()
@@ -407,8 +413,22 @@ def test_welcome_header_is_one_line_and_does_not_repeat_the_status_line() -> Non
 
     rendered = buf_out.getvalue()
     lines = [line for line in rendered.splitlines() if line.strip()]
-    assert len(lines) == 1, lines
-    assert "Tico" in rendered and "/help" in rendered
-    assert "modo" not in rendered, "the status line belongs to the composer"
-    for box_char in ("┌", "└", "│"):
+    assert len(lines) == 4, lines
+    assert "/help" in rendered
+    for box_char in ("\u250c", "\u2514", "\u2502"):
         assert box_char not in rendered
+
+
+def test_a_narrow_terminal_gets_the_line_instead_of_the_wordmark() -> None:
+    """Wrapped block letters are noise; the facts outlive the decoration."""
+    from tico_llm.cli import chat_ui as cu
+
+    ctx, buf_out, _ = _tty_ctx()
+    ctx.out.width = 40
+    state = cu.ChatSessionState(url="http://127.0.0.1:19998", model="auto")
+    state.local_label = "qwen2.5-3b-q4"
+    cu._render_session_header(ctx, state)
+
+    lines = [line for line in buf_out.getvalue().splitlines() if line.strip()]
+    assert len(lines) == 1, lines
+    assert "Tico" in lines[0]

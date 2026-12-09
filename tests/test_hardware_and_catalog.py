@@ -178,3 +178,98 @@ def test_catalog_filenames_look_like_single_files() -> None:
             f"{model.id}: {model.hf_filename} e um shard; use um repositorio "
             "que publique o arquivo unico"
         )
+
+
+def _cuda_gpu(vram: float) -> GPUInfo:
+    return GPUInfo(
+        name=f"NVIDIA Test {vram:.0f} GB",
+        vendor="nvidia",
+        vram_total_gb=vram,
+        vram_free_gb=vram - 0.5,
+        backend="cuda",
+        is_integrated=False,
+    )
+
+
+def test_plenty_of_ram_and_little_vram_is_not_offered_the_32b() -> None:
+    """Fitting in memory and being usable are different questions.
+
+    On 48 GB of RAM with a 4 GB card the 32B passes ``fits_safely``: the
+    weights do fit. Only 6 of its 64 layers reach the GPU, so ~18 GB of
+    weights stay in CPU and every token has to read them, which is a pace
+    nobody waits for. The recommender used to return exactly that.
+    """
+    hw = _make_hw(ram_total=48.0, ram_avail=40.0, gpus=[_cuda_gpu(4.0)], cores=8)
+
+    m32 = get_model("qwen2.5-32b-q4")
+    assert m32 is not None
+    plan32 = plan_for_model(m32, hw)
+    assert plan32.fits_safely is True, "o 32B cabe - nao e esse o motivo de ser recusado"
+    assert plan32.speed_class == "slow"
+
+    rec = recommend_model(hw)
+    assert rec.model.id != "qwen2.5-32b-q4"
+    assert rec.speed_class != "slow"
+
+
+def test_cpu_only_host_prefers_a_moderate_model_over_a_slow_one() -> None:
+    """With no GPU at all, 48 GB of RAM still must not buy the biggest model."""
+    hw = _make_hw(ram_total=48.0, ram_avail=40.0, cores=8)
+    rec = recommend_model(hw)
+
+    assert rec.n_gpu_layers == 0
+    assert rec.speed_class in {"fast", "moderate"}
+    assert rec.model.params_b <= 8.0
+
+
+def test_full_gpu_offload_still_earns_the_largest_model() -> None:
+    """The floor must not punish hardware that can actually run a 32B.
+
+    24 GB of VRAM takes the whole model, leaving nothing in CPU, so the plan
+    is fast and the recommender should pick the highest quality available.
+    """
+    hw = _make_hw(ram_total=64.0, ram_avail=52.0, gpus=[_cuda_gpu(24.0)], cores=16)
+    rec = recommend_model(hw)
+
+    assert rec.model.id == "qwen2.5-32b-q4"
+    assert rec.n_gpu_layers >= 999
+    assert rec.speed_class == "fast"
+
+
+def test_speed_class_follows_the_weights_left_in_cpu() -> None:
+    from tico_llm.core.catalog import _cpu_resident_gb, _speed_class
+
+    m7 = get_model("qwen2.5-7b-q4")
+    assert m7 is not None
+
+    # Full offload leaves nothing for the CPU to read.
+    assert _cpu_resident_gb(m7, 999) == 0.0
+    assert _speed_class(m7, 999) == "fast"
+
+    # No offload: the whole 4.68 GB is read from RAM on every token.
+    assert _cpu_resident_gb(m7, 0) == m7.size_gb
+    assert _speed_class(m7, 0) == "moderate"
+
+    m32 = get_model("qwen2.5-32b-q4")
+    assert m32 is not None
+    assert _speed_class(m32, 0) == "slow"
+    # A handful of layers on the GPU does not rescue a 20 GB model.
+    assert _speed_class(m32, 6) == "slow"
+
+
+def test_floor_falls_back_instead_of_refusing_to_recommend(monkeypatch) -> None:
+    """When every safe plan is slow, the best one is still returned.
+
+    The floor is a preference, not a filter that can come up empty: a host
+    where nothing is fast must still get a model, not an exception.
+    """
+    import tico_llm.core.catalog as catalog
+
+    monkeypatch.setattr(catalog, "_FAST_CPU_GB", -1.0)
+    monkeypatch.setattr(catalog, "_MODERATE_CPU_GB", -1.0)
+
+    hw = _make_hw(ram_total=48.0, ram_avail=40.0, cores=8)
+    rec = recommend_model(hw)
+
+    assert rec.speed_class == "slow"
+    assert rec.model.id == "qwen2.5-32b-q4", "sem piso aplicavel, vence a maior qualidade"

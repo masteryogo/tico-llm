@@ -11,6 +11,7 @@ from tico_llm.core.hardware import HardwareProfile
 
 ModelRole = Literal["chat", "code", "embedding"]
 KVCacheType = Literal["f16", "q8_0", "q4_0"]
+SpeedClass = Literal["fast", "moderate", "slow"]
 
 _KV_BYTES_PER_ELEMENT: dict[KVCacheType, float] = {
     "f16": 2.0,
@@ -67,6 +68,11 @@ class ModelRuntimePlan(BaseModel):
     estimated_total_gb: float
     estimated_vram_gb: float
     estimated_ram_gb: float
+    #: "fast" | "moderate" | "slow" - see _speed_class. Deliberately a class
+    #: and not a predicted tok/s: the prediction would need the host's real
+    #: memory bandwidth, and a precise-looking number nobody measured is worse
+    #: than an honest bucket.
+    speed_class: SpeedClass
     reason: str
     warnings: list[str] = Field(default_factory=list)
 
@@ -311,6 +317,33 @@ def _choose_kv_and_context(
     return 1024, "q4_0", "q4_0"
 
 
+# Weights left in CPU memory, in GB. Generation reads every active weight once
+# per token, so this is what sets the floor on latency, and it is the honest
+# proxy available here: a tok/s figure would need the host's real memory
+# bandwidth, which nothing measures. The thresholds split the catalog where it
+# already clusters - 4.68 GB for a 7B against 9.00 GB for a 14B on CPU.
+_FAST_CPU_GB = 2.5
+_MODERATE_CPU_GB = 6.0
+
+
+def _cpu_resident_gb(model: ModelSpec, n_gpu_layers: int) -> float:
+    """How much of the weights stays in system RAM under this offload plan."""
+    if n_gpu_layers >= 999:
+        return 0.0
+    offloaded = min(n_gpu_layers, model.n_layers) / max(1, model.n_layers)
+    return round(model.size_gb * (1.0 - offloaded), 2)
+
+
+def _speed_class(model: ModelSpec, n_gpu_layers: int) -> SpeedClass:
+    """Bucket a plan by responsiveness, from the weights it leaves in CPU."""
+    cpu_gb = _cpu_resident_gb(model, n_gpu_layers)
+    if cpu_gb <= _FAST_CPU_GB:
+        return "fast"
+    if cpu_gb <= _MODERATE_CPU_GB:
+        return "moderate"
+    return "slow"
+
+
 def plan_for_model(model: ModelSpec, hw: HardwareProfile) -> ModelRuntimePlan:
     """Build a safe llama-server execution plan for a specific model on this hardware."""
     warnings: list[str] = []
@@ -381,9 +414,12 @@ def plan_for_model(model: ModelSpec, hw: HardwareProfile) -> ModelRuntimePlan:
             else "CPU"
         )
     )
+    speed_class = _speed_class(model, n_gpu_layers)
+    speed_desc = {"fast": "rapido", "moderate": "moderado", "slow": "lento"}[speed_class]
     reason = (
-        f"Tier {hw.tier} | {offload_desc} | ctx={ctx_size} | KV={ck}/{cv} | "
-        f"est={total_needed:.2f} GB (limite seguro {effective_budget:.2f} GB)"
+        f"Tier {hw.tier} | {offload_desc} | {speed_desc} | ctx={ctx_size} | "
+        f"KV={ck}/{cv} | est={total_needed:.2f} GB "
+        f"(limite seguro {effective_budget:.2f} GB)"
     )
 
     return ModelRuntimePlan(
@@ -400,6 +436,7 @@ def plan_for_model(model: ModelSpec, hw: HardwareProfile) -> ModelRuntimePlan:
         estimated_total_gb=total_needed,
         estimated_vram_gb=round(est_vram, 2),
         estimated_ram_gb=round(est_ram, 2),
+        speed_class=speed_class,
         reason=reason,
         warnings=warnings,
     )
@@ -416,14 +453,23 @@ def recommend_model(
     safe_plans = [p for p in plans if p.fits_safely]
 
     if safe_plans:
-        # Prefer coding model slightly when prefer_coding=True and quality is close
-        def _rank(plan: ModelRuntimePlan) -> tuple[int, int, float]:
-            code_bonus = 3 if (prefer_coding and plan.model.role == "code") else 0
-            # Prefer full GPU offload when available on mid+ hardware
-            gpu_bonus = 1 if plan.n_gpu_layers >= 999 else 0
-            return (plan.model.quality_score + code_bonus, gpu_bonus, plan.model.params_b)
+        # Fitting in memory and being usable are different questions. A 32B
+        # leaves ~18 GB of weights in CPU on a 48 GB host: it "fits safely" and
+        # answers at a pace nobody waits for. This floor drops those plans
+        # unless nothing else is available.
+        #
+        # gpu_bonus used to carry the same intent and never ran: quality_score
+        # is unique per catalogued model, so the first element of the ranking
+        # tuple never tied and the rest was dead code.
+        interactive = [p for p in safe_plans if p.speed_class != "slow"]
+        pool = interactive or safe_plans
 
-        return max(safe_plans, key=_rank)
+        def _rank(plan: ModelRuntimePlan) -> int:
+            # Prefer the coding model when prefer_coding=True and quality is close
+            code_bonus = 3 if (prefer_coding and plan.model.role == "code") else 0
+            return plan.model.quality_score + code_bonus
+
+        return max(pool, key=_rank)
 
     # Absolute fallback on extremely constrained systems (<3 GB free): smallest model
     smallest = min(candidates, key=lambda m: m.size_gb)

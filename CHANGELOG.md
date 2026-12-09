@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The recommender offered an unusably slow model to hosts with a lot of RAM
+  and a small GPU.** It ranked plans by `quality_score` alone, and since every
+  catalogued model has a distinct score, the ranking tuple never tied — the
+  `gpu_bonus` written to prefer full offload was dead code that never ran. On
+  48 GB of RAM with a 4 GB card it returned the 32B: 6 of its 64 layers reach
+  the GPU and ~18 GB of weights stay in CPU, which `fits_safely` happily
+  accepts because fitting in memory and being usable are different questions.
+  Plans now carry a `speed_class` of `fast`, `moderate` or `slow`, derived
+  from the weights left in CPU — generation reads each active weight once per
+  token, so that is what sets the floor on latency. The recommender prefers
+  anything that is not `slow`, falling back to the best available when every
+  plan is. It is a class and not a predicted tok/s on purpose: the prediction
+  would need the host's real memory bandwidth, and a precise-looking number
+  nobody measured is worse than an honest bucket. Hardware that can genuinely
+  run a 32B is unaffected — full offload leaves nothing in CPU and stays
+  `fast`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Fixed

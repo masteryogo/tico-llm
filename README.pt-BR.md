@@ -207,7 +207,7 @@ fixo no rodapé e se apaga ao enviar, então o transcript guarda uma linha por
 turno:
 
 ```
-Tico v0.1.0 • /help para comandos
+Tico v0.2.0 • /help para comandos
 
 ❯ o que é quantização q4?
 

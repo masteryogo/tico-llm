@@ -5,10 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-09
 
 ### Fixed
 
+- **A chat sent during a model download hung for 300 s.** `start()` holds the
+  runtime lock for the whole download, so every request queued behind it until
+  the timeout. The router now reads the download state before taking the lock
+  and refuses in 91 ms with an explanation.
+- **Empty error messages.** Several network exceptions render as an empty
+  `str(exc)`, so the interface showed a failure with no text at all.
+  `errors.describe(exc)` falls back to the exception's type and context.
+- **The desktop app could not be built on a Windows host without MSVC.** The
+  `cdylib` crate type exports every public symbol, overrunning the PE export
+  table under llvm-mingw — 88869 symbols against a 16-bit maximum of 65535.
+  `crate-type` is now `["rlib"]`, which is all `main.rs` needs; the mobile
+  crate types return alongside an iOS or Android target.
 - **The 7B, 14B and 32B models could not be downloaded at all.** Their catalog
   entries named `qwen2.5-{7,14,32}b-instruct-q4_k_m.gguf` in the official Qwen
   repositories, which publish that quantization only as shards, so every
@@ -29,11 +41,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HuggingFace API without downloading any weights — a Git LFS pointer's `oid`
   *is* the file's SHA-256. `--check` fails when the catalog is stale, and runs
   weekly in CI, which is the only check that can see a file disappear upstream.
+- **Download progress, visible in both interfaces.** `RuntimeStatus` carries a
+  `DownloadProgress`, polled from `/api/status`, which never takes the runtime
+  lock. The TUI rewrites a single notice line and the desktop app shows a bar
+  inside the memory card. Without a content-length neither invents a
+  percentage and both show bytes instead, because a bar that lies reads as a
+  bar that is stuck.
+- **Block-paced streaming.** At the few tokens per second a CPU-bound model
+  produces, painting each fragment as it arrives reads as stuttering. Text is
+  now emitted in blocks, with a held-block indicator so a deliberate pause is
+  not mistaken for a hang. `desktop/src/streamPacing.ts` is a port of
+  `tico_llm/cli/stream_pacing.py`, and CI runs both test suites so they cannot
+  drift apart.
 - **Windows Job Object.** `llama-server` is now assigned to a job created with
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so the kernel kills it when the daemon
   dies — including on a crash or `taskkill /f`, where no cleanup code of ours
   would run. The recorded-PID sweep remains as a fallback: it still covers
   processes orphaned by a Tico that predates this change.
+
+### Changed
+
+- TUI polish: a scrollable sidebar, a conversation list that redraws only when
+  it actually changes, focus returning to the composer after a click or a
+  button, and slash-command completion no longer cut off at 8 entries.
 
 ## [0.1.0] - 2026-12-08
 
@@ -135,4 +165,5 @@ First public release.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
 
+[0.2.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.1.0

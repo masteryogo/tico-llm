@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from tico_llm import __version__
 from tico_llm.cli.main import app as cli_app
 from tico_llm.core.config import TicoSettings
 from tico_llm.core.hardware import detect_hardware
@@ -169,7 +170,9 @@ def test_cli_doctor_catalog_and_rag_commands(tmp_path: Path, monkeypatch) -> Non
 
     res_ver = runner.invoke(cli_app, ["version"])
     assert res_ver.exit_code == 0
-    assert "0.1.0" in res_ver.stdout
+    # Compared against the installed metadata, not a literal: a literal here
+    # has to be edited on every release, which tests the edit, not the command.
+    assert __version__ in res_ver.stdout
 
     res_doc = runner.invoke(cli_app, ["doctor"])
     assert res_doc.exit_code == 0

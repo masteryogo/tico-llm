@@ -201,7 +201,7 @@ rather than boxed, the composer is pinned to the footer, and the transcript
 keeps one line per turn.
 
 ```
-Tico v0.1.0 • /help para comandos
+Tico v0.2.0 • /help para comandos
 
 ❯ o que é quantização q4?
 

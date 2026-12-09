@@ -26,7 +26,11 @@ const SERVICE_NAME: &str = "tico";
 const DEFAULT_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 8000;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
+// A cold daemon probes hardware and opens SQLite before it answers /health,
+// and on a machine busy pulling gigabytes of weights that took longer than the
+// 25 s this used to allow - the app then blamed the daemon for a deadline that
+// was simply too short. Waiting is cheap here; a false failure is not.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 
 // --- Endpoint resolution -------------------------------------------------
 

@@ -7,14 +7,19 @@ sentence inside a Portuguese panel.
 
 from __future__ import annotations
 
+import sys
+from typing import Any
 from unittest.mock import patch
 
 from rich.console import Console
 from typer.testing import CliRunner
 
 import tico_llm.cli.theme as theme_module
+from tico_llm import __version__
 from tico_llm.cli.main import DEFAULT_DAEMON_URL, app
 from tico_llm.cli.theme import CLIContext, HonestDownloadProgress
+from tico_llm.core.config import TicoSettings
+from tico_llm.core.service import current_user_id, windows_task_xml
 
 
 def test_bare_tico_opens_the_chat_instead_of_printing_help() -> None:
@@ -275,3 +280,85 @@ def test_piped_output_stays_free_of_escape_codes() -> None:
 
     as_json = CLIContext(json_output=True)
     assert as_json.out.is_terminal is False
+
+
+def test_version_flag_answers_without_booting_anything() -> None:
+    """`tico --version` is the form every other CLI accepts; it must not chat."""
+    with patch("tico_llm.cli.main.run_chat_command") as run:
+        for flag in ("--version", "-V"):
+            result = CliRunner().invoke(app, [flag])
+            assert result.exit_code == 0, flag
+            assert __version__ in result.stdout, flag
+
+    run.assert_not_called()
+
+
+def test_version_flag_is_discoverable_in_help() -> None:
+    """The error that sent users here suggested --verbose; help must list both."""
+    result = CliRunner().invoke(app, ["--help"])
+    assert "--version" in result.stdout
+    assert "--verbose" in result.stdout
+
+
+def _progress_on_a_terminal(monkeypatch: Any) -> HonestDownloadProgress:
+    """A progress object with a real bar.
+
+    `HonestDownloadProgress` only builds one when stdout is a terminal, and
+    under pytest it never is - so the bar's own behaviour is untestable
+    without standing in a stream that answers isatty() truthfully.
+    """
+
+    class FakeTty:
+        encoding = "utf-8"
+
+        def isatty(self) -> bool:
+            return True
+
+        def write(self, _: str) -> int:
+            return 0
+
+        def flush(self) -> None:
+            return None
+
+    fake = FakeTty()
+    monkeypatch.setattr(sys, "stdout", fake)
+    monkeypatch.setattr(sys, "stderr", fake)
+    return HonestDownloadProgress(CLIContext(color="always"))
+
+
+def test_a_cached_file_does_not_report_a_fabricated_transfer(monkeypatch: Any) -> None:
+    """Nothing downloaded means no bar: `100% 1/1 bytes` was an invented number."""
+    with _progress_on_a_terminal(monkeypatch) as prog:
+        assert prog._progress is not None
+        task_id, _cb = prog.run_task("llama-server")
+        prog.mark_done(task_id, "llama-server ready (llama-server.exe)")
+        assert [task.id for task in prog._progress.tasks] == []
+
+
+def test_a_real_download_still_closes_its_bar_at_its_own_size(monkeypatch: Any) -> None:
+    """With a real denominator the bar completes - and keeps that denominator."""
+    with _progress_on_a_terminal(monkeypatch) as prog:
+        assert prog._progress is not None
+        task_id, cb = prog.run_task("model")
+        cb(2_000_000_000, 4_000_000_000)
+        prog.mark_done(task_id, "Model ready")
+        task = prog._progress.tasks[task_id]
+        assert task.total == 4_000_000_000
+        assert task.completed == 4_000_000_000
+
+
+def test_windows_autostart_names_the_account_that_registers_it() -> None:
+    """Without <UserId> schtasks treats the task as machine-wide and denies it."""
+    xml = windows_task_xml(
+        ["C:\\tico.exe", "serve"],
+        TicoSettings(),
+        user_id="DESKTOP-TEST\\someone",
+    )
+    assert "<UserId>DESKTOP-TEST\\someone</UserId>" in xml
+    assert xml.index("<UserId>") < xml.index("<LogonType>")
+
+
+def test_the_account_falls_back_to_the_bare_user_without_a_domain() -> None:
+    """A machine with no USERDOMAIN still gets a usable principal."""
+    assert current_user_id({"USERNAME": "ana", "USERDOMAIN": "WORK"}) == "WORK\\ana"
+    assert current_user_id({"USERNAME": "ana"}) == "ana"

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- **`tico --version` and `-V`.** Only the `version` subcommand existed, so the
+  form every other CLI on the machine accepts answered "No such option:
+  --version (Possible options: --verbose)". The flag is eager, so it prints
+  and exits during parsing - it never reaches the chat the bare command now
+  opens.
+
 ### Changed
 
 - **Bare `tico` opens the chat** instead of printing help, the way `claude`,
@@ -43,6 +53,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allowed 25 s, which a cold daemon can exceed on a machine busy pulling
   gigabytes of weights; the app then reported that it "never became ready". The
   deadline is now 90 s, and the message says to wait when a download is running.
+- **Autostart failed with "Access denied" on every install without admin.**
+  The Task Scheduler definition declared no `<UserId>`, so the scheduler read
+  it as a machine-wide task, and registering one in the root folder requires
+  elevation. It now names the account running the install, which makes it a
+  personal task an unprivileged user may register. The prompt offering
+  autostart closes every `tico setup`, so this failed on the default path.
+- **`tico setup` claimed to have downloaded a file it already had.** Closing a
+  bar needs a denominator, and `mark_done` invented `total=1` when nothing had
+  been transferred - printing `100% 1/1 bytes ?` for a cached binary. A task
+  that never received a real total now loses its bar and keeps only its line.
 - **The `tico version` tagline was hardcoded in Portuguese**, so an English run
   printed a Portuguese line under an English interface.
 - **Three pt-BR strings were the English text copied over** — the hardware

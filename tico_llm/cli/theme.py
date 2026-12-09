@@ -621,14 +621,22 @@ class HonestDownloadProgress:
         return task_id, _rich_cb
 
     def mark_done(self, task_id: Any, message: str) -> None:
-        if self._progress is not None and task_id is not None:
-            task = self._progress.tasks[task_id]
-            final_total = task.total if (task.total and task.total > 0) else 1
-            self._progress.update(
-                task_id,
-                total=final_total,
-                completed=final_total,
-                description=f"[ok]{self.ctx.sym.ok}[/ok] {message}",
-            )
-        else:
+        if self._progress is None or task_id is None:
             self.ctx.log_line("download", message)
+            return
+
+        task = self._progress.tasks[task_id]
+        if not task.total or task.total <= 0:
+            # Nothing was downloaded - the file was already on disk. Closing
+            # the bar needs a denominator, and the only honest one is none:
+            # inventing total=1 printed "100% 1/1 bytes ?", claiming a
+            # transfer that never happened. Drop the bar and keep the line.
+            self._progress.remove_task(task_id)
+            self.ctx.out.print(f"[ok]{self.ctx.sym.ok}[/ok] {message}")
+            return
+
+        self._progress.update(
+            task_id,
+            completed=task.total,
+            description=f"[ok]{self.ctx.sym.ok}[/ok] {message}",
+        )

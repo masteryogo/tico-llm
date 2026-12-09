@@ -34,6 +34,23 @@ UNIT_NAME = "tico.service"
 TASK_NAME = "Tico Daemon"
 
 
+def current_user_id(env: dict[str, str] | None = None) -> str:
+    r"""``DOMAIN\user`` for the Windows task's ``<UserId>``.
+
+    Without a ``<UserId>`` the Task Scheduler treats the definition as a
+    machine-wide task, and registering one in the root folder requires
+    elevation - which is why ``schtasks /Create`` answered "Access denied"
+    on every ordinary install. Naming the current account makes it a personal
+    task, which an unprivileged user may register.
+    """
+    source = os.environ if env is None else env
+    user = source.get("USERNAME", "")
+    domain = source.get("USERDOMAIN", "")
+    if domain and user:
+        return domain + "\\" + user
+    return user
+
+
 class UnsupportedPlatformError(RuntimeError):
     """Raised when autostart is requested on a platform we have no format for."""
 
@@ -149,7 +166,9 @@ def launchd_plist(argv: list[str], settings: TicoSettings) -> str:
 """
 
 
-def windows_task_xml(argv: list[str], settings: TicoSettings) -> str:
+def windows_task_xml(
+    argv: list[str], settings: TicoSettings, user_id: str | None = None
+) -> str:
     """A Task Scheduler definition, registered with ``schtasks /Create /XML``.
 
     The XML form is used instead of ``schtasks`` flags because the flags cannot
@@ -163,6 +182,7 @@ def windows_task_xml(argv: list[str], settings: TicoSettings) -> str:
     program = xml_escape(argv[0])
     arguments = xml_escape(" ".join(argv[1:]))
     workdir = xml_escape(str(settings.data_dir))
+    account = xml_escape(user_id if user_id is not None else current_user_id())
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -176,6 +196,7 @@ def windows_task_xml(argv: list[str], settings: TicoSettings) -> str:
   </Triggers>
   <Principals>
     <Principal id="Author">
+      <UserId>{account}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>

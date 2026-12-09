@@ -105,9 +105,32 @@ def _emit_json(payload: Any) -> None:
     sys.stdout.flush()
 
 
+def _version_flag(value: bool) -> None:
+    """Answer ``--version`` before Click parses anything else.
+
+    An eager option runs during parsing, so this fires before the callback
+    reaches `run_chat_command` - `tico --version` must print and exit, never
+    boot a daemon. The flag duplicates the `version` command on purpose:
+    every other CLI on the machine accepts it, and without it Click answered
+    "No such option: --version (Possible options: --verbose)".
+    """
+    if not value:
+        return
+    sys.stdout.write("tico " + __version__ + chr(10))
+    raise typer.Exit()
+
+
 @app.callback(invoke_without_command=True)
 def main_callback(
     ctx: typer.Context,
+    version_flag: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help=t("version.flag_help"),
+        is_eager=True,
+        callback=lambda value: _version_flag(value),
+    ),
     color: ColorMode = typer.Option(
         "auto",
         "--color",

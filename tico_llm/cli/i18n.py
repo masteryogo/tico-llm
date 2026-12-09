@@ -45,6 +45,7 @@ EN: Final[dict[str, str]] = {
     "app.json_help": "Structured JSON output.",
     # --- version ---
     "version.help": "Show the Tico version.",
+    "version.flag_help": "Show the version and exit.",
     "version.tagline": "Local AI first, free cloud as fallback",
     # --- doctor ---
     "doctor.help": (
@@ -438,6 +439,7 @@ PT_BR: Final[dict[str, str]] = {
     "app.color_help": "Controle de cores ANSI: auto (respeita NO_COLOR/TTY), always ou never.",
     "app.json_help": "Saída estruturada em JSON.",
     "version.help": "Mostra a versão do Tico.",
+    "version.flag_help": "Mostra a versão e sai.",
     "version.tagline": "IA local primeiro, nuvem gratuita no fallback",
     "doctor.help": (
         "Inspeciona hardware, recomenda o maior LLM seguro sem swap e verifica provedores."

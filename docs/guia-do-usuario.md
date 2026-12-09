@@ -3,8 +3,7 @@
 Este guia é para quem quer **usar** o Tico. Ele não supõe que você saiba o que
 é um GGUF, quantização ou VRAM — onde esses termos aparecerem, eles vêm
 explicados. Se você procura como o Tico funciona por dentro, veja
-[architecture.md](architecture.md) (em inglês, como o resto da documentação
-técnica do projeto).
+[arquitetura.md](arquitetura.md).
 
 *[Read in English](user-guide.md)*
 
@@ -155,6 +154,72 @@ Elas ficam em `~/.tico/config.json`, no seu computador.
 
 ---
 
+## O aplicativo de desktop
+
+Tudo o que este guia mostra em comandos também se faz pelo aplicativo, menos a
+instalação. Se você não usa terminal, esta seção é a sua.
+
+O aplicativo **não funciona sozinho**: ele conversa com o mesmo programa que o
+`tico setup` instalou. Se ele reclamar que o serviço não respondeu, o problema
+está no programa, não nele.
+
+### A barra de cima
+
+Da esquerda para a direita:
+
+- **A marca e o nome.** Só identificação.
+- **O modelo ativo** — um botão que abre a lista de modelos. Cada linha diz se
+  o modelo já está em disco ou quanto ele precisaria baixar.
+- **O modo** — o mesmo `local` / `auto` / `cloud_free` da linha de comando.
+  Clique para trocar. É o controle mais importante da tela: ele decide se o
+  que você escreve pode sair da máquina.
+- **A memória**, por exemplo `2.5 / 13.2 GB`. O primeiro número é o que o
+  modelo carregado está ocupando; o segundo é o teto que o Tico se impôs para
+  não deixar a máquina paginar. Enquanto o primeiro for menor, está tudo bem.
+- **Consultar documentos** — a chave que faz as respostas usarem os seus
+  arquivos indexados. O número ao lado é quantos estão disponíveis.
+
+### A barra lateral
+
+- **Histórico** — suas conversas, com **Nova conversa** no topo. Elas ficam no
+  seu computador, em `~/.tico/tico.db`.
+- **Arquivos locais** — os documentos indexados, com **Gerenciar** para
+  adicionar ou remover. É o equivalente ao `tico rag add`.
+- No rodapé, **Modelos em disco** (com quanto espaço ocupam) e
+  **Configurações**.
+
+O botão no canto superior recolhe a barra quando você quiser a conversa
+inteira na tela.
+
+### Modelos em disco
+
+Abre a tela de modelos, que é onde mora o detalhe pesado: o **medidor de
+memória anti-swap**, com o teto da máquina, quanto está ativo e quanto um
+download em curso vai somar. É daqui que você baixa um modelo novo ou troca o
+que está carregado.
+
+O medidor fica aqui, e não na conversa, de propósito: é um número que você
+consulta quando vai decidir algo, não enquanto conversa.
+
+### Configurações
+
+Abre como janela sobre a conversa, com três grupos:
+
+- **Aparência** — tema (claro ou escuro) e idioma. O idioma muda o aplicativo
+  inteiro na hora.
+- **Provedores** — as chaves das camadas gratuitas de nuvem, as mesmas do
+  `tico keys`. O `0/3` ao lado de "Configurações" na barra lateral conta
+  quantas das três você já preencheu.
+
+Fecha com `Esc`, clicando fora, ou no `X`.
+
+### Atalhos e acessibilidade
+
+A janela de configurações prende o `Tab` dentro dela enquanto está aberta, e
+devolve o foco ao botão que a abriu quando fecha — você não é jogado de volta
+ao topo da página.
+
+
 ## Seus documentos
 
 O Tico pode responder a partir de arquivos seus, sem enviá-los para lugar
@@ -249,3 +314,15 @@ rm -rf ~/.tico                  # Windows: rmdir /s "%USERPROFILE%\.tico"
 
 Se quiser guardar as conversas antes, copie `~/.tico/tico.db` — é um banco
 SQLite comum e abre em qualquer leitor.
+
+### O aplicativo de desktop sai separado
+
+O aplicativo é instalado pelo sistema, não pelo `uv` ou `pipx`, então
+desinstalar o programa **não** o remove. No Windows ele vive em
+`C:\Program Files\Tico` e sai por *Configurações → Aplicativos → Tico →
+Desinstalar*. No macOS, arraste `Tico.app` para o Lixo. No Linux, use o
+gerenciador de pacotes que instalou o `.deb` ou o `.rpm` (um AppImage é só um
+arquivo: apague-o).
+
+Removê-lo não apaga nada seu: suas conversas e documentos estão em `~/.tico`,
+não dentro do aplicativo.

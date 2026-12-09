@@ -156,6 +156,72 @@ They are stored in `~/.tico/config.json`, on your computer.
 
 ---
 
+## The desktop app
+
+Everything this guide shows as a command can also be done in the app, except
+installing. If you do not use a terminal, this section is yours.
+
+The app **does not work on its own**: it talks to the same program `tico
+setup` installed. If it complains that the service did not answer, the problem
+is in that program, not in the app.
+
+### The top bar
+
+Left to right:
+
+- **The mark and the name.** Identification only.
+- **The active model** — a button that opens the model list. Each row says
+  whether the model is already on disk, or how much it would have to download.
+- **The mode** — the same `local` / `auto` / `cloud_free` as the command line.
+  Click to change it. It is the most important control on the screen: it
+  decides whether what you write may leave the machine.
+- **Memory**, for example `2.5 / 13.2 GB`. The first number is what the loaded
+  model is taking; the second is the ceiling Tico imposed on itself to keep
+  the machine from paging. While the first stays below it, you are fine.
+- **Search documents** — the switch that makes answers use your indexed files.
+  The number beside it is how many are available.
+
+### The sidebar
+
+- **History** — your conversations, with **New chat** at the top. They stay on
+  your computer, in `~/.tico/tico.db`.
+- **Local files** — the indexed documents, with **Manage** to add or remove.
+  This is the equivalent of `tico rag add`.
+- At the bottom, **Models on disk** (with how much space they take) and
+  **Settings**.
+
+The button in the top corner collapses the sidebar when you want the whole
+screen for the conversation.
+
+### Models on disk
+
+Opens the models screen, which is where the heavy detail lives: the
+**anti-swap memory meter**, with the machine's ceiling, how much is active and
+how much a running download will add. This is where you fetch a new model or
+switch the loaded one.
+
+The meter is here and not in the conversation on purpose: it is a number you
+consult when deciding something, not while talking.
+
+### Settings
+
+Opens as a window over the conversation, with three groups:
+
+- **Appearance** — theme (light or dark) and language. The language changes
+  the whole app immediately.
+- **Providers** — the keys for the free cloud tiers, the same ones `tico keys`
+  sets. The `0/3` beside "Settings" in the sidebar counts how many of the
+  three you have filled in.
+
+Close it with `Esc`, by clicking outside, or on the `X`.
+
+### Keyboard and accessibility
+
+The settings window keeps `Tab` inside it while open, and returns focus to the
+button that opened it when it closes — you are not thrown back to the top of
+the page.
+
+
 ## Your documents
 
 Tico can answer from your own files without sending them anywhere. This is
@@ -247,3 +313,15 @@ rm -rf ~/.tico                  # Windows: rmdir /s "%USERPROFILE%\.tico"
 
 To keep the conversations first, copy `~/.tico/tico.db` — it is an ordinary
 SQLite database and opens in any reader.
+
+### The desktop app goes separately
+
+The app is installed by the operating system, not by `uv` or `pipx`, so
+uninstalling the program does **not** remove it. On Windows it lives in
+`C:\Program Files\Tico` and leaves through *Settings → Apps → Tico →
+Uninstall*. On macOS, drag `Tico.app` to the Trash. On Linux, use whichever
+package manager installed the `.deb` or `.rpm` (an AppImage is just a file:
+delete it).
+
+Removing it deletes nothing of yours: your conversations and documents are in
+`~/.tico`, not inside the app.

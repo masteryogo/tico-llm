@@ -1,7 +1,9 @@
 # Tico architecture
 
 This document is for people changing Tico, not using it. For the latter, see
-the [user guide](user-guide.md) ([português](guia-do-usuario.md)).
+the [user guide](user-guide.md).
+
+*[Leia em português](arquitetura.md)*
 
 It describes decisions and the reasons behind them. Where a reason has gone
 stale, the decision is probably wrong — say so in a pull request rather than

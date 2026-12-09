@@ -16,7 +16,7 @@ você deixar.
 - **[Guia do usuário](docs/guia-do-usuario.md)** - instalação, os três modos,
   seus próprios documentos, onde ficam seus arquivos e o que fazer quando algo
   quebra. Escrito para quem não sabe de antemão o que é um GGUF.
-- **[Arquitetura](docs/architecture.md)** - o formato do sistema, a superfície
+- **[Arquitetura](docs/arquitetura.md)** - o formato do sistema, a superfície
   HTTP e as razões por trás das decisões que parecem estranhas de fora.
 
 ---

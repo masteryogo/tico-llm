@@ -7,6 +7,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-09
+
+### Changed
+
+- **The desktop shell now follows the reference mockup, and the accent is
+  teal.** Cobalt becomes `#0f766e` on light and `#2dd4bf` on dark - chosen by
+  measurement, not by eye: 5.47:1 on white, better than the cobalt it replaces,
+  and 9.18:1 on the dark canvas. The four navigation tabs became a single
+  conversation screen: documents got a named section listing the files
+  themselves, and models and settings moved down to the footer. A row visited
+  once a week does not deserve eye level, which is what a tab strip gave it.
+  The three mode pills became one badge that opens the three options; the
+  mockup showed only a static badge, which informs but removes the control,
+  and the pills had the opposite defect. No destination became unreachable.
+
+  Not everything in the mockup came with it. The privacy footer stays out -
+  the same reassurance appeared three times on one screen, and repetition does
+  not build trust, it announces the product's own anxiety. Telemetry stays at
+  12px, and "Local files - 2 active" stays split into two separate facts,
+  because "active" could mean on disk, in the index, or read by the next
+  answer.
+
+- **Settings stopped being a screen and became a dialog, with theme and
+  language inside it.** Both were unlabelled icons in the sidebar corner. An
+  icon with no word beside it is guesswork, and the person who pays for
+  guessing wrong is the one who can least afford to. Nothing in settings is
+  read alongside the conversation: you open it, change one thing, and leave.
+
+- **The VRAM verdict moved to the top bar, the detail moved to the models
+  screen.** It had been built in the sidebar, where the number that decides
+  whether the machine survives the next load competed with the conversation
+  list. The reserve zone, the running download and the load button now live
+  where someone goes precisely for them. No function was lost and the sidebar
+  shed 14 props.
+
+### Added
+
+- **The TICO wordmark is back in the terminal header, with the facts beside
+  it.** The mascot had been removed because one-column Block Elements fuse into
+  a smudge in a terminal font; the lesson was about stroke width, not about
+  having a mark at all. Two-column strokes stay separable at any sane font
+  size, and a narrow terminal still gets the single line.
+
+- **The app's first modal, and with it a keyboard contract written once.**
+  `aria-modal` declares that everything behind is inert - that is a claim, not
+  a mechanism: nothing stops Tab from walking out into the page the dialog just
+  declared unreachable. The focus trap is what makes the claim true, and its
+  rule lives in `focusTrap.ts`, tested without a DOM. Only the two edges are
+  special, because in the middle the browser already does the right thing and
+  intercepting would break the order the user knows. On close, focus returns to
+  the button that opened it.
+
+### Fixed
+
+- **A focus-return bug that only a real browser would show.** Closing the
+  dialog dropped focus on the body, sending keyboard users back to the top of
+  the page with the whole bar to cross again. `element.click()` dispatches the
+  event without moving focus - a test artifact, but one that exposes a real
+  failure, because Safari also does not focus a button on mouse click, and Tico
+  runs on WKWebView on macOS. The fix is not inside the dialog: the opening
+  button claims its own focus, one line, and both cases are covered.
+
+- **An orphan-key guard that could never fail.** The scan for declared but
+  unused i18n keys used a template literal holding `\b${key}\b`, where
+  `\b` is U+0008, a backspace - not a word boundary. The regex could not match
+  anything, so the test passed vacuously. With the escape fixed, the exception
+  list now polices itself: an exception that goes stale and that nobody removes
+  is how an allowlist rots - it stops listing known cases and starts listing
+  what nobody checked. The first run after the fix found exactly such an entry.
+
 ## [0.3.1] - 2026-12-09
 
 ### Changed
@@ -287,5 +357,8 @@ First public release.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
 
+[0.3.2]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.2
+[0.3.1]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.1
+[0.3.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.0
 [0.2.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.1.0

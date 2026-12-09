@@ -43,6 +43,7 @@ from tico_llm.core.verify import (
     sha256_of,
     verify_digest,
 )
+from tico_llm.core.winjob import assign as _assign_to_job
 
 RuntimeState = Literal["stopped", "starting", "ready", "error"]
 ProgressCallback = Callable[[int, int], None]
@@ -68,6 +69,28 @@ def _fallback_release_assets(tag: str = FALLBACK_LLAMA_TAG) -> list[dict[str, st
     return [{"name": n, "browser_download_url": f"{base}/{n}"} for n in names]
 
 
+class DownloadProgress(BaseModel):
+    """How far along a model download started by the daemon is.
+
+    Without this, a client that asks the daemon to switch to a model it does
+    not have on disk gets a connection that simply hangs: the download runs
+    inside the request, emits nothing, and the client times out long before a
+    multi-gigabyte file arrives. The work survives the timeout, which makes the
+    silence worse - the task outlives the only window that showed it.
+    """
+
+    model_id: str
+    downloaded_bytes: int = 0
+    total_bytes: int = 0
+
+    @property
+    def fraction(self) -> float | None:
+        """0.0-1.0, or None when the server sent no content-length."""
+        if self.total_bytes <= 0:
+            return None
+        return min(1.0, self.downloaded_bytes / self.total_bytes)
+
+
 class RuntimeStatus(BaseModel):
     """Live telemetry for the managed local llama-server subprocess."""
 
@@ -81,6 +104,8 @@ class RuntimeStatus(BaseModel):
     plan: ModelRuntimePlan | None = None
     error: str | None = None
     recent_logs: list[str] = Field(default_factory=list)
+    #: Present only while the daemon is fetching weights for this runtime.
+    download: DownloadProgress | None = None
 
 
 def _exe_name(base: str) -> str:
@@ -603,6 +628,8 @@ class LocalLlamaRuntime:
         self._binary_path: Path | None = None
         self._started_at: float | None = None
         self._error: str | None = None
+        #: Set only while this runtime is fetching weights; see DownloadProgress.
+        self._download: DownloadProgress | None = None
         self._lock = asyncio.Lock()
 
         # Optional lightweight embedding server (started only if enabled & downloaded)
@@ -624,6 +651,16 @@ class LocalLlamaRuntime:
     def active_model_id(self) -> str | None:
         return self._plan.model.id if self._plan else None
 
+    @property
+    def download_progress(self) -> DownloadProgress | None:
+        """The download in flight, if any.
+
+        Readable without the lock on purpose: ``start()`` holds the lock for
+        the whole download, so anything that waited for the lock to find out
+        would wait out the download itself.
+        """
+        return self._download
+
     def status(self) -> RuntimeStatus:
         pid = self._proc.pid if (self._proc and self._proc.returncode is None) else None
         rss_mb = 0.0
@@ -640,6 +677,7 @@ class LocalLlamaRuntime:
             round(time.monotonic() - self._started_at, 1) if (self._started_at and pid) else 0.0
         )
         return RuntimeStatus(
+            download=self._download,
             state=self._state,
             model_id=self._plan.model.id if self._plan else None,
             model_name=self._plan.model.display_name if self._plan else None,
@@ -727,9 +765,24 @@ class LocalLlamaRuntime:
             try:
                 if auto_download:
                     binary = await ensure_llama_server(self.settings, self.hw)
-                    model_path = await ensure_model_downloaded(
-                        self.settings, plan.model, on_progress=on_progress
-                    )
+
+                    # Record progress on the runtime as well as forwarding it,
+                    # so a client that is not holding this request - or whose
+                    # request already timed out - can still see the download.
+                    def _track(done: int, total: int, _mid: str = plan.model.id) -> None:
+                        self._download = DownloadProgress(
+                            model_id=_mid, downloaded_bytes=done, total_bytes=total
+                        )
+                        if on_progress:
+                            on_progress(done, total)
+
+                    self._download = DownloadProgress(model_id=plan.model.id)
+                    try:
+                        model_path = await ensure_model_downloaded(
+                            self.settings, plan.model, on_progress=_track
+                        )
+                    finally:
+                        self._download = None
                 else:
                     binary = find_llama_server_binary(self.settings)
                     if not binary:
@@ -760,6 +813,7 @@ class LocalLlamaRuntime:
                     stderr=asyncio.subprocess.STDOUT,
                     creationflags=creationflags,
                 )
+                _assign_to_job(self._proc.pid)
                 _record_pid(self.settings, "chat", self._proc.pid)
                 self._log_task = asyncio.create_task(self._drain_logs(self._proc.stdout))
                 await self._wait_healthy(self.base_url, timeout_s=120.0)
@@ -826,6 +880,7 @@ class LocalLlamaRuntime:
             stderr=asyncio.subprocess.DEVNULL,
             creationflags=creationflags,
         )
+        _assign_to_job(self._embed_proc.pid)
         _record_pid(self.settings, "embed", self._embed_proc.pid)
         deadline = time.monotonic() + 25.0
         async with httpx.AsyncClient(timeout=1.5) as client:

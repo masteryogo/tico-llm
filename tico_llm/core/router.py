@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from tico_llm.core.catalog import CATALOG_BY_ID
 from tico_llm.core.config import RoutingMode, TicoSettings
+from tico_llm.core.errors import ModelNotDownloadedError
 from tico_llm.core.local_runtime import LocalLlamaRuntime
 from tico_llm.core.providers import (
     CloudProviderClient,
@@ -158,6 +159,19 @@ class HybridRouter:
         return candidates
 
     async def _ensure_local_ready(self, model_override: str | None) -> str:
+        # start() holds the runtime lock for the entire download, so a request
+        # that simply awaited it would block for gigabytes and then fail on the
+        # client's read timeout with nothing to show for the wait. Refuse now,
+        # and say how far along the download is.
+        in_flight = self.local_runtime.download_progress
+        if in_flight is not None:
+            pct = in_flight.fraction
+            progress = f" ({pct:.0%} done)" if pct is not None else ""
+            raise ModelNotDownloadedError(
+                f"Still downloading {in_flight.model_id}{progress}.",
+                hint="Weights load automatically once the download finishes.",
+            )
+
         if not self.local_runtime.is_ready or (
             model_override and self.local_runtime.active_model_id != model_override
         ):

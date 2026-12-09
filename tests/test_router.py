@@ -19,6 +19,9 @@ class FakeLocalRuntime:
     def __init__(self, model_id: str = "qwen2.5-3b-q4", ready: bool = True) -> None:
         self.active_model_id = model_id
         self.is_ready = ready
+        #: Mirrors LocalLlamaRuntime: the router reads it before taking the
+        #: runtime lock, because start() holds that lock for a whole download.
+        self.download_progress = None
         self.calls: list[dict[str, Any]] = []
 
     def status(self) -> RuntimeStatus:

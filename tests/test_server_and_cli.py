@@ -23,6 +23,9 @@ class StubLocalRuntime:
     def __init__(self, settings: TicoSettings) -> None:
         self.settings = settings
         self.is_ready = True
+        #: Mirrors LocalLlamaRuntime: the router reads it before taking the
+        #: runtime lock, because start() holds that lock for a whole download.
+        self.download_progress = None
         self.active_model_id = "qwen2.5-3b-q4"
 
     def status(self) -> RuntimeStatus:

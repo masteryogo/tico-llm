@@ -1,5 +1,4 @@
-import { BookSearchIcon } from "../icons";
-import ticoLogo from "../assets/tico-logo.png";
+import { BookSearchIcon, TicoMark } from "../icons";
 import type { CatalogItem, DocumentRecord, RoutingMode } from "../api";
 import type { UiCopy } from "../i18n";
 import { VramChip } from "./VramChip";
@@ -75,7 +74,7 @@ export function TopBar({
             beside the icon, which is also what gives the product a word a
             screen reader and a user can both say. */}
         <h1 className="brand-mark">
-          <img className="brand-logo" src={ticoLogo} alt="" aria-hidden="true" />
+          <TicoMark className="brand-logo" />
           <span className="brand-word">Tico</span>
         </h1>
 

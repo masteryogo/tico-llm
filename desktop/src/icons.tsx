@@ -486,3 +486,34 @@ export function CloseIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+/** The brand mark: a cross with a square cut out of its centre.
+ *
+ * Not a BaseIcon, because the mark is 76x48 and BaseIcon is square. It was a
+ * PNG until the accent became two colours - `#0f766e` on light, `#2dd4bf` on
+ * dark, opposite ends of lightness so each one contrasts with its own canvas.
+ * A fixed-colour file can only ever be one of them, so it was always wrong on
+ * one theme. `currentColor` lets the mark follow whatever the stylesheet says.
+ *
+ * The outline is one path rather than two overlapping rectangles: with
+ * `evenodd`, an overlap cancels itself and the mark would be drawn hollow
+ * where its arms cross. Corners are square - the radius of the app icon is
+ * 1.5 of these 76 units, which at the 22px this renders at is under half a
+ * pixel.
+ */
+export function TicoMark(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 76 48"
+      fill="currentColor"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+      {...props}
+    >
+      <path
+        fillRule="evenodd"
+        d="M15 0h46v8h15v32H61v8H15v-8H0V8h15z M31 17h14v14H31z"
+      />
+    </svg>
+  );
+}

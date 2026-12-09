@@ -402,12 +402,12 @@ textarea {
 .brand-logo {
   display: block;
   /* Down from 56px: in the rail the mark was the page's banner, in the bar it
-     sits beside the name and must not out-shout it. The art is 88x60 flat
-     pixels, so nearest-neighbour keeps the edges square instead of letting
-     the browser smear them into a gradient. */
+     sits beside the name and must not out-shout it. It is drawn, not loaded,
+     so it takes the accent from the theme in force - a fixed-colour file had
+     to pick one of the two accents and be wrong on the other canvas. */
   height: 22px;
   width: auto;
-  image-rendering: pixelated;
+  color: var(--accent);
 }
 
 /* Local files: named, not counted.

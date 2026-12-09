@@ -7,7 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Bare `tico` opens the chat** instead of printing help, the way `claude`,
+  `codex` and `agy` behave. `tico --help` still lists every command, and
+  `tico chat` keeps working.
+
 ### Fixed
+
+- **`tico setup` looked frozen for the whole download.** The progress callback
+  ignored every update whose `total` was not positive, so a server that omits
+  `content-length` left the bar at zero from start to finish — measured at
+  28 MB/s while the screen showed nothing. It now advances with real bytes and
+  keeps the bar indeterminate, since a percentage without a denominator would
+  be invented. Without a terminal to animate, a line is logged every few
+  seconds: a multi-GB download that prints only "Iniciando" and "Concluido" is
+  indistinguishable from one that hung, and people were killing the install.
+- **An English sentence inside a Portuguese panel.** The HTTP boundary
+  forwarded `str(exc)` and dropped the error's `code`, even though
+  `tico_llm.core.errors` carries one precisely so a UI can look up its own
+  wording. Failures now answer with `{"code", "message"}`, and the desktop app
+  translates the code, falling back to the daemon's English only for codes it
+  does not know. The shell's own bootstrap messages are translated the same
+  way, by code rather than by forwarding its text.
+- **The desktop app blamed the daemon for its own deadline.** `STARTUP_TIMEOUT`
+  allowed 25 s, which a cold daemon can exceed on a machine busy pulling
+  gigabytes of weights; the app then reported that it "never became ready". The
+  deadline is now 90 s, and the message says to wait when a download is running.
+- **The `tico version` tagline was hardcoded in Portuguese**, so an English run
+  printed a Portuguese line under an English interface.
+- **Three pt-BR strings were the English text copied over** — the hardware
+  panel title, the backend row and the daemon's listening line. A test now
+  fails on any new pt-BR value identical to its English original, with the
+  genuinely shared technical terms listed explicitly, and on any key defined
+  in one table and missing from the other.
 
 - **The recommender offered an unusably slow model to hosts with a lot of RAM
   and a small GPU.** It ranked plans by `quality_score` alone, and since every

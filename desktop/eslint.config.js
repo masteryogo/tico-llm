@@ -1,4 +1,4 @@
-// Flat config: type-aware linting for the PocketLLM desktop frontend.
+// Flat config: type-aware linting for the Tico desktop frontend.
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";

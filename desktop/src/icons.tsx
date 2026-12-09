@@ -472,3 +472,17 @@ export function ChevronIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+/** Dismissal, for a dialog that must be closable without reading a word. */
+export function CloseIcon(props: IconProps) {
+  return (
+    <BaseIcon size={14} {...props}>
+      <path
+        d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </BaseIcon>
+  );
+}

@@ -1,18 +1,17 @@
 import {
   CpuIcon,
-  MoonIcon,
   PanelLeftIcon,
   PlusIcon,
   ProvidersIcon,
-  SunIcon,
   TrashIcon,
 } from "../icons";
 import { LocalFiles } from "./LocalFiles";
 import type { Conversation, DocumentRecord } from "../api";
-import type { Locale, UiCopy } from "../i18n";
+import type { UiCopy } from "../i18n";
 
-type Tab = "chat" | "models" | "rag" | "providers";
-type ThemeMode = "light" | "dark";
+//: "providers" left when settings became a dialog: a dialog is not a
+//: destination, so it cannot be a value of whatever screen is showing.
+type Tab = "chat" | "models" | "rag";
 
 /**
  * Props of the left rail.
@@ -25,10 +24,6 @@ type ThemeMode = "light" | "dark";
  */
 export type SidebarProps = {
   copy: UiCopy;
-  locale: Locale;
-  setLocale: (next: (prev: Locale) => Locale) => void;
-  theme: ThemeMode;
-  setTheme: (next: (prev: ThemeMode) => ThemeMode) => void;
   railCollapsed: boolean;
   setRailCollapsed: (next: (prev: boolean) => boolean) => void;
 
@@ -40,6 +35,7 @@ export type SidebarProps = {
   documents: DocumentRecord[];
   useRag: boolean;
   configuredCloudCount: number;
+  openSettings: () => void;
 
   conversations: Conversation[];
   activeConvId: string | null;
@@ -51,10 +47,6 @@ export type SidebarProps = {
 
 export function Sidebar({
   copy,
-  locale,
-  setLocale,
-  theme,
-  setTheme,
   railCollapsed,
   setRailCollapsed,
   tab,
@@ -63,6 +55,7 @@ export function Sidebar({
   documents,
   useRag,
   configuredCloudCount,
+  openSettings,
   conversations,
   activeConvId,
   createNewConversation,
@@ -75,7 +68,7 @@ export function Sidebar({
         <div className="rail-top-actions">
           <button
             type="button"
-            className="theme-toggle rail-toggle"
+            className="icon-btn rail-toggle"
             aria-label={railCollapsed ? copy.nav.expand : copy.nav.collapse}
             aria-expanded={!railCollapsed}
             aria-controls="tico-rail"
@@ -83,26 +76,6 @@ export function Sidebar({
             onClick={() => setRailCollapsed((prev) => !prev)}
           >
             <PanelLeftIcon />
-          </button>
-          <button
-            type="button"
-            className="theme-toggle"
-            aria-label={
-              theme === "dark" ? copy.topbar.switchToLight : copy.topbar.switchToDark
-            }
-            title={theme === "dark" ? copy.topbar.lightTitle : copy.topbar.darkTitle}
-            onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-          >
-            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-          </button>
-          <button
-            type="button"
-            className="theme-toggle lang-toggle"
-            aria-label={copy.topbar.switchLangTitle}
-            title={copy.topbar.switchLangTitle}
-            onClick={() => setLocale((prev) => (prev === "pt-BR" ? "en" : "pt-BR"))}
-          >
-            {locale === "pt-BR" ? "EN" : "PT"}
           </button>
         </div>
       </div>
@@ -181,10 +154,17 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`rail-footer-row ${tab === "providers" ? "rail-footer-row-active" : ""}`}
-          aria-current={tab === "providers" ? "page" : undefined}
-          aria-label={tab === "providers" ? copy.nav.backToChat : copy.nav.settings}
-          onClick={() => setTab(tab === "providers" ? "chat" : "providers")}
+          className="rail-footer-row"
+          aria-haspopup="dialog"
+          aria-label={copy.nav.settings}
+          onClick={(e) => {
+            // The dialog returns focus to whatever was focused when it
+            // opened, and a button is not reliably focused by its own click:
+            // Safari leaves focus on the body, and so does a programmatic
+            // click. Claiming it here makes the restore land.
+            e.currentTarget.focus();
+            openSettings();
+          }}
         >
           <ProvidersIcon />
           <span className="rail-footer-label">{copy.nav.settings}</span>

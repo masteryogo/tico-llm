@@ -109,6 +109,13 @@ export interface UiCopy {
   };
   providersMap: Record<string, string>;
   connectingEngine: string;
+  settings: {
+    title: string;
+    close: string;
+    appearance: string;
+    theme: string;
+    language: string;
+  };
   modelPicker: {
     ariaLabel: string;
     noModel: string;
@@ -317,6 +324,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       openrouter: "OpenRouter",
     },
     connectingEngine: "Conectando ao motor",
+    settings: {
+      title: "Configurações",
+      close: "Fechar configurações",
+      appearance: "Aparência",
+      theme: "Tema",
+      language: "Idioma",
+    },
     modelPicker: {
       ariaLabel: "Modelo local ativo",
       noModel: "Nenhum modelo",
@@ -549,6 +563,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       openrouter: "OpenRouter",
     },
     connectingEngine: "Connecting to engine",
+    settings: {
+      title: "Settings",
+      close: "Close settings",
+      appearance: "Appearance",
+      theme: "Theme",
+      language: "Language",
+    },
     modelPicker: {
       ariaLabel: "Active local model",
       noModel: "No model",

@@ -17,16 +17,15 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VramMeter } from "./components/VramMeter";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { diskUsedGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
 import { ContextPanel } from "./components/ContextPanel";
-import { formatProviderName } from "./providerName";
 import { MessageTurn } from "./components/MessageTurn";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
 import {
   DownloadIcon,
   FolderPlusIcon,
-  KeyIcon,
   NotePlusIcon,
   PlayIcon,
   PowerOffIcon,
@@ -36,7 +35,9 @@ import {
   TrashIcon,
 } from "./icons";
 
-type Tab = "chat" | "models" | "rag" | "providers";
+//: "providers" left when settings became a dialog: a dialog is not a
+//: destination, so it cannot be a value of whatever screen is showing.
+type Tab = "chat" | "models" | "rag";
 type ThemeMode = "light" | "dark";
 
 /**
@@ -89,6 +90,7 @@ export default function App() {
   const [railCollapsed, setRailCollapsed] = useState<boolean>(readInitialRailCollapsed);
   const copy = MESSAGES[locale];
   const [tab, setTab] = useState<Tab>("chat");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -482,10 +484,6 @@ export default function App() {
     <div className={`shell ${railCollapsed ? "rail-collapsed" : ""}`}>
       <Sidebar
         copy={copy}
-        locale={locale}
-        setLocale={setLocale}
-        theme={theme}
-        setTheme={setTheme}
         railCollapsed={railCollapsed}
         setRailCollapsed={setRailCollapsed}
         tab={tab}
@@ -494,6 +492,7 @@ export default function App() {
         documents={documents}
         useRag={useRag}
         configuredCloudCount={configuredCloudCount}
+        openSettings={() => setSettingsOpen(true)}
         conversations={conversations}
         activeConvId={activeConvId}
         createNewConversation={createNewConversation}
@@ -859,124 +858,6 @@ export default function App() {
               </>
             )}
 
-            {tab === "providers" && (
-              <>
-                <div className="view-header">
-                  <h2 className="view-title">{copy.providersView.title}</h2>
-                  <p className="view-subtitle">{copy.providersView.subtitle}</p>
-                </div>
-
-                <div className="ledger">
-                  <div className="ledger-head providers-columns">
-                    <span>{copy.providersView.colEngine}</span>
-                    <span>{copy.providersView.colModel}</span>
-                    <span>{copy.providersView.colState}</span>
-                  </div>
-                  {status?.providers.map((p) => (
-                    <div key={p.name} className="ledger-row providers-columns">
-                      <div className="cell-title">{formatProviderName(copy, p.name)}</div>
-                      <div className="cell-mono cell-truncate" title={p.model}>
-                        {p.model}
-                      </div>
-                      <div>
-                        {p.cooldown_remaining_s > 0 ? (
-                          <span className="tag tag-warn">
-                            Em pausa ({p.cooldown_remaining_s.toFixed(0)}s)
-                          </span>
-                        ) : p.available ? (
-                          <span className="tag tag-safe">
-                            {copy.providersView.available}
-                          </span>
-                        ) : p.configured ? (
-                          <span className="tag tag-neutral">
-                            {p.name === "local"
-                              ? copy.providersView.stopped
-                              : (p.last_error ?? copy.providersView.unavailable)}
-                          </span>
-                        ) : (
-                          <span className="tag tag-neutral">
-                            {copy.providersView.noKey}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="panel-section" style={{ maxWidth: 560 }}>
-                  <h3 className="panel-heading">{copy.providersView.keysHeading}</h3>
-                  <p className="panel-desc">{copy.providersView.keysDesc}</p>
-
-                  <label className="field-group">
-                    <span className="field-label">
-                      <span>{copy.providersMap.groq}</span>
-                      <span className="field-state">
-                        {status?.config.groq_configured
-                          ? copy.providersView.configured
-                          : copy.providersView.notConfigured}
-                      </span>
-                    </span>
-                    <input
-                      type="password"
-                      className="text-field"
-                      placeholder="gsk_..."
-                      value={groqKey}
-                      onChange={(e) => setGroqKey(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field-group">
-                    <span className="field-label">
-                      <span>{copy.providersMap.gemini}</span>
-                      <span className="field-state">
-                        {status?.config.gemini_configured
-                          ? copy.providersView.configured
-                          : copy.providersView.notConfigured}
-                      </span>
-                    </span>
-                    <input
-                      type="password"
-                      className="text-field"
-                      placeholder="AIza..."
-                      value={geminiKey}
-                      onChange={(e) => setGeminiKey(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field-group">
-                    <span className="field-label">
-                      <span>{copy.providersView.openrouterLabel}</span>
-                      <span className="field-state">
-                        {status?.config.openrouter_configured
-                          ? copy.providersView.configured
-                          : copy.providersView.notConfigured}
-                      </span>
-                    </span>
-                    <input
-                      type="password"
-                      className="text-field"
-                      placeholder="sk-or-..."
-                      value={openrouterKey}
-                      onChange={(e) => setOpenrouterKey(e.target.value)}
-                    />
-                  </label>
-
-                  <div className="inline-row">
-                    <button
-                      type="button"
-                      className="action-btn action-btn-primary"
-                      onClick={handleSaveKeys}
-                    >
-                      <KeyIcon />
-                      {copy.providersView.saveKeysBtn}
-                    </button>
-                    {keysFeedback && (
-                      <span className="feedback-note">{keysFeedback}</span>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
           </div>
         </section>
 
@@ -997,6 +878,25 @@ export default function App() {
           </>
         )}
       </main>
+
+      <SettingsDialog
+        copy={copy}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        setTheme={setTheme}
+        locale={locale}
+        setLocale={setLocale}
+        status={status}
+        geminiKey={geminiKey}
+        setGeminiKey={setGeminiKey}
+        groqKey={groqKey}
+        setGroqKey={setGroqKey}
+        openrouterKey={openrouterKey}
+        setOpenrouterKey={setOpenrouterKey}
+        handleSaveKeys={handleSaveKeys}
+        keysFeedback={keysFeedback}
+      />
     </div>
   );
 }

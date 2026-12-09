@@ -33,6 +33,7 @@ from tico_llm.core.config import (
     load_settings,
     save_persisted_config,
 )
+from tico_llm.core.errors import describe
 from tico_llm.core.fsguard import PathNotAllowedError, resolve_ingest_path
 from tico_llm.core.hardware import HardwareProfile, detect_hardware
 from tico_llm.core.local_runtime import LocalLlamaRuntime, is_model_downloaded
@@ -103,6 +104,20 @@ class IngestPathRequest(BaseModel):
 class SearchRagRequest(BaseModel):
     query: str
     top_k: int = Field(default=5, ge=1, le=20)
+
+
+def _http_error(status_code: int, exc: Exception) -> HTTPException:
+    """Raise with the error's stable ``code``, not only its English prose.
+
+    ``tico_llm.core.errors`` deliberately writes machine-readable English and
+    leaves wording to the presentation layer, but the HTTP boundary used to
+    forward ``str(exc)`` alone. The desktop app then had nothing to translate
+    and printed an English sentence inside a Portuguese panel.
+    """
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": getattr(exc, "code", "tico_error"), "message": describe(exc)},
+    )
 
 
 @dataclass
@@ -345,7 +360,7 @@ def create_app(
             try:
                 routed_stream = await ctx.router.stream(payload, mode=effective_mode)
             except Exception as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
+                raise _http_error(503, exc) from exc
 
             rag_sources = [c.model_dump() for c in rag_chunks]
 
@@ -402,7 +417,7 @@ def create_app(
         try:
             result = await ctx.router.complete(payload, mode=effective_mode)
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise _http_error(503, exc) from exc
 
         body = dict(result.response)
         if rag_chunks:
@@ -434,7 +449,7 @@ def create_app(
             )
             return status.model_dump()
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise _http_error(400, exc) from exc
 
     @app.post("/api/local/stop")
     async def local_stop() -> dict[str, Any]:
@@ -503,14 +518,14 @@ def create_app(
             res = await ctx.rag.ingest_text(req.title, req.source, req.text)
             return res.model_dump()
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise _http_error(400, exc) from exc
 
     @app.post("/api/rag/ingest/path")
     async def ingest_rag_path(req: IngestPathRequest) -> dict[str, Any]:
         try:
             target = resolve_ingest_path(ctx.settings, req.path)
         except PathNotAllowedError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+            raise _http_error(403, exc) from exc
         try:
             if target.is_dir():
                 results = await ctx.rag.ingest_directory(target, recursive=req.recursive)
@@ -521,7 +536,7 @@ def create_app(
             res = await ctx.rag.ingest_file(target)
             return {"ingested": 1, "items": [res.model_dump()]}
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise _http_error(400, exc) from exc
 
     @app.delete("/api/rag/documents/{document_id}")
     async def delete_rag_document(document_id: int) -> dict[str, Any]:

@@ -20,12 +20,37 @@ export interface StarterItem {
 }
 
 export interface UiCopy {
-  /** Headline per shell bootstrap failure; the shell supplies the detail text. */
+  /** Headline per shell bootstrap failure. */
   bootstrap: {
     port_in_use: string;
     remote_unreachable: string;
     not_installed: string;
     startup_failed: string;
+  };
+  /**
+   * What to do about each bootstrap failure. The Rust shell also sends a
+   * `detail`, but it is written in English and cannot be translated there, so
+   * it showed up as an English sentence inside a Portuguese panel. These are
+   * the strings the user reads; the shell's own text is kept for diagnosis.
+   */
+  bootstrapFix: {
+    port_in_use: string;
+    remote_unreachable: string;
+    not_installed: string;
+    startup_failed: string;
+  };
+  bootstrapRetry: string;
+  /**
+   * What each daemon error code means to a person. The daemon's own message is
+   * English by design (see tico_llm/core/errors.py), so the code is what gets
+   * translated; an unknown code falls back to that message.
+   */
+  daemonError: {
+    tico_error: string;
+    runtime_not_ready: string;
+    binary_not_found: string;
+    model_not_found: string;
+    model_not_downloaded: string;
   };
   nav: {
     ariaLabel: string;
@@ -170,6 +195,33 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       remote_unreachable: "O servidor remoto não respondeu",
       not_installed: "Tico não foi encontrado nesta máquina",
       startup_failed: "O servidor local não ficou pronto",
+    },
+    bootstrapFix: {
+      port_in_use:
+        "Outro programa ocupa a porta 8000. Feche-o, ou rode `tico serve --port 8001`.",
+      remote_unreachable:
+        "Nenhum daemon respondeu nesse endereço, e um daemon remoto não pode ser " +
+        "iniciado daqui. Inicie-o naquela máquina primeiro.",
+      not_installed:
+        "Nem `tico` nem `python` foram encontrados no PATH. Instale com " +
+        "`pipx install tico-llm` e reabra o aplicativo.",
+      startup_failed:
+        "O daemon foi iniciado mas não ficou pronto a tempo. Se um download " +
+        "estiver em andamento, aguarde e tente de novo; rode `tico serve` " +
+        "em um terminal para ver o motivo.",
+    },
+    bootstrapRetry: "Tentar novamente",
+    daemonError: {
+      tico_error: "Algo deu errado no servidor local.",
+      runtime_not_ready:
+        "O motor local ainda não está pronto. Se um modelo estiver sendo " +
+        "baixado, espere terminar.",
+      binary_not_found:
+        "O llama-server não foi encontrado. Rode `tico setup` para baixá-lo.",
+      model_not_found: "Esse modelo não existe no catálogo.",
+      model_not_downloaded:
+        "Esse modelo ainda não foi baixado. Use `tico pull` ou escolha outro " +
+        "em Modelos locais.",
     },
     nav: {
       ariaLabel: "Seções principais",
@@ -351,6 +403,32 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       remote_unreachable: "The remote server did not respond",
       not_installed: "Tico was not found on this machine",
       startup_failed: "The local server never became ready",
+    },
+    bootstrapFix: {
+      port_in_use:
+        "Another program is using port 8000. Close it, or run `tico serve --port 8001`.",
+      remote_unreachable:
+        "No daemon answered at that address, and a remote daemon cannot be " +
+        "started from here. Start it on that machine first.",
+      not_installed:
+        "Neither `tico` nor `python` was found on PATH. Install it with " +
+        "`pipx install tico-llm` and reopen this app.",
+      startup_failed:
+        "The daemon started but did not become ready in time. If a download " +
+        "is running, wait and try again; run `tico serve` in a terminal to " +
+        "see why.",
+    },
+    bootstrapRetry: "Try again",
+    daemonError: {
+      tico_error: "Something went wrong in the local server.",
+      runtime_not_ready:
+        "The local engine is not ready yet. If a model is downloading, wait " +
+        "for it to finish.",
+      binary_not_found: "llama-server was not found. Run `tico setup` to fetch it.",
+      model_not_found: "That model is not in the catalog.",
+      model_not_downloaded:
+        "That model has not been downloaded yet. Use `tico pull`, or pick " +
+        "another one under Local models.",
     },
     nav: {
       ariaLabel: "Main sections",

@@ -12,6 +12,7 @@ import {
   getDaemonUrl,
   initDaemonConnection,
   streamChat,
+  DaemonError,
 } from "./api";
 import { MarkdownProse } from "./markdown";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
@@ -45,6 +46,21 @@ import {
 
 type Tab = "chat" | "models" | "rag" | "providers";
 type ThemeMode = "light" | "dark";
+
+/**
+ * Turn anything thrown into a sentence in the user's language.
+ *
+ * A DaemonError carries a stable code the daemon chose; everything else is a
+ * browser or network failure whose text we cannot translate, so it is shown
+ * as-is rather than hidden behind a vague phrase.
+ */
+function describeError(e: unknown, copy: UiCopy): string {
+  if (e instanceof DaemonError) {
+    const known = copy.daemonError[e.code as keyof UiCopy["daemonError"]];
+    return known ?? e.message;
+  }
+  return String(e);
+}
 
 function readInitialTheme(): ThemeMode {
   if (typeof document !== "undefined") {
@@ -166,10 +182,12 @@ export default function App() {
     if (!bootstrap) return;
     if (bootstrap.ready) {
       refreshAll();
+    } else if (bootstrap.problem) {
+      setError(copy.bootstrapFix[bootstrap.problem]);
     } else {
       setError(bootstrap.detail);
     }
-  }, [bootstrap, refreshAll]);
+  }, [bootstrap, refreshAll, copy]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -230,7 +248,7 @@ export default function App() {
       const msgs = await api.getMessages(convId);
       setMessages(msgs);
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -243,7 +261,7 @@ export default function App() {
       setTab("chat");
       composerRef.current?.focus();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -256,7 +274,7 @@ export default function App() {
         setMessages([]);
       }
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -266,7 +284,7 @@ export default function App() {
       await api.updateConfig({ routing_mode: nextMode });
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -281,7 +299,7 @@ export default function App() {
       }
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     } finally {
       setBusyLocal(false);
     }
@@ -367,7 +385,7 @@ export default function App() {
       );
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
       setMessages((prev) => prev.slice(0, -1));
     } finally {
       setSending(false);
@@ -384,7 +402,7 @@ export default function App() {
       setTimeout(() => setRagFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -403,7 +421,7 @@ export default function App() {
       setTimeout(() => setRagFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -414,7 +432,7 @@ export default function App() {
       const hits = await api.searchRag(ragQuery.trim(), 5);
       setRagHits(hits);
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -432,7 +450,7 @@ export default function App() {
       setTimeout(() => setKeysFeedback(null), 3500);
       await refreshAll();
     } catch (e) {
-      setError(String(e));
+      setError(describeError(e, copy));
     }
   }
 
@@ -741,11 +759,13 @@ export default function App() {
               <div className="fault-banner fault-banner-blocking" role="alert">
                 <div className="fault-text">
                   <strong>{copy.bootstrap[bootstrap.problem]}</strong>
-                  <span>{bootstrap.detail}</span>
+                  {/* The shell's own `detail` is English-only; the translated
+                      line is what the user reads. */}
+                  <span>{copy.bootstrapFix[bootstrap.problem]}</span>
                 </div>
                 <button type="button" className="action-btn" onClick={retryBootstrap}>
                   <RefreshIcon />
-                  Tentar novamente
+                  {copy.bootstrapRetry}
                 </button>
               </div>
             ) : (

@@ -1,3 +1,7 @@
+import { daemonError } from "./daemonError";
+
+export { DaemonError } from "./daemonError";
+
 export type RoutingMode = "auto" | "local" | "cloud_free";
 
 export interface HardwareProfile {
@@ -211,8 +215,7 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!resp.ok) {
-    const detail = await resp.text();
-    throw new Error(detail || `HTTP ${resp.status}`);
+    throw await daemonError(resp);
   }
   return (await resp.json()) as T;
 }

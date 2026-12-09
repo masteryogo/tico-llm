@@ -223,12 +223,21 @@ class CLIContext:
         use_out_color = resolve_use_color(color, sys.stdout) and not json_output
         use_err_color = resolve_use_color(color, sys.stderr)
 
+        # Rich reads force_terminal as a tri-state: True forces a terminal, None
+        # auto-detects, and False forces *not* a terminal. Passing the boolean
+        # directly told Rich "this is not a terminal" on every run that did not
+        # say --color always - so it emitted no ANSI at all and, worse, Live
+        # never animated: progress bars painted only their final line, after
+        # the download they were meant to show had already finished.
+        force_out = True if (color == "always" and not json_output) else None
+        force_err = True if color == "always" else None
+
         # Disable Rich's automatic regex highlighter to prevent "Rainbow Vomit" on numbers/paths
         self.out = Console(
             file=sys.stdout,
             theme=SEMANTIC_THEME,
             no_color=not use_out_color,
-            force_terminal=(color == "always" and not json_output),
+            force_terminal=force_out,
             highlight=False,
             soft_wrap=not self.stdout_tty,
             width=width_override,
@@ -238,7 +247,7 @@ class CLIContext:
             stderr=True,
             theme=SEMANTIC_THEME,
             no_color=not use_err_color,
-            force_terminal=(color == "always"),
+            force_terminal=force_err,
             highlight=False,
             soft_wrap=not self.stderr_tty,
             width=width_override,

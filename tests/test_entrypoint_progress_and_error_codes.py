@@ -226,3 +226,52 @@ def test_portuguese_sentences_are_actually_translated() -> None:
         if key not in shared_terms and PT_BR.get(key) == value and len(value) > 3
     }
     assert not untranslated, f"sem traducao em pt-BR: {sorted(untranslated)}"
+
+
+def test_a_real_terminal_is_not_declared_a_non_terminal(monkeypatch) -> None:
+    """`force_terminal` is a tri-state, and False is not "unset".
+
+    Rich reads True as "force a terminal", None as "auto-detect" and False as
+    "force *not* a terminal". Passing the boolean directly told Rich there was
+    no terminal on every run without `--color always`: no ANSI was emitted,
+    and Live never animated, so a progress bar printed only its final line -
+    after the download it was meant to show had already finished.
+    """
+    import sys
+
+    class FakeTty:
+        encoding = "utf-8"
+
+        def isatty(self) -> bool:
+            return True
+
+        def write(self, _: str) -> int:
+            return 0
+
+        def flush(self) -> None:
+            return None
+
+    fake = FakeTty()
+    monkeypatch.setattr(sys, "stdout", fake)
+    monkeypatch.setattr(sys, "stderr", fake)
+
+    ctx = CLIContext(color="auto")
+    assert ctx.stdout_tty is True
+    assert ctx.out.is_terminal is True, "um terminal real nao pode ser declarado nao-terminal"
+
+    forced = CLIContext(color="always")
+    assert forced.out.is_terminal is True
+
+    off = CLIContext(color="never")
+    assert off.out.no_color is True
+
+
+def test_piped_output_stays_free_of_escape_codes() -> None:
+    """Auto-detection must not start painting ANSI into a redirected stream."""
+    ctx = CLIContext(color="auto")
+    # pytest captures stdout, so this context is not a terminal.
+    assert ctx.stdout_tty is False
+    assert ctx.out.is_terminal is False
+
+    as_json = CLIContext(json_output=True)
+    assert as_json.out.is_terminal is False

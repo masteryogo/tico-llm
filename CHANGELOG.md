@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CLI told Rich it was not a terminal, on every ordinary run.**
+  `force_terminal` is a tri-state — `True` forces a terminal, `None`
+  auto-detects, `False` forces *not* a terminal — and the console was built
+  with the boolean `color == "always"`, so any run without `--color always`
+  passed `False`. Rich therefore emitted no ANSI at all, and `Live` never
+  animated: a progress bar painted only its final line, after the download it
+  was meant to show had already finished. This is why `tico setup` looked
+  frozen even once its callback was fixed, and why the whole interface has
+  been monochrome.
 - **`tico setup` looked frozen for the whole download.** The progress callback
   ignored every update whose `total` was not positive, so a server that omits
   `content-length` left the bar at zero from start to finish — measured at

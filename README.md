@@ -10,6 +10,14 @@ and falls back to free cloud tiers only when you let it.
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
+## Documentation
+
+- **[User guide](docs/user-guide.md)** - installing, the three modes, your own
+  documents, where your files live, and what to do when something breaks.
+  Written for people who do not already know what a GGUF is.
+- **[Architecture](docs/architecture.md)** - the shape of the system, the HTTP
+  surface, and the reasons behind the decisions that look odd from outside.
+
 ---
 
 ## Why this exists
@@ -268,10 +276,15 @@ only calls the cloud when it has to. He is drawn in Block Elements
  idle   thinking  ready
 ```
 
-He shows up in `tico version`, with room around him. Not in the chat
-header: three rows of block characters squeezed beside text blur together in a
-terminal font, and a blur greets you worse than nothing. There the header is a
-single line.
+He shows up in `tico version`, with room around him. Not in the chat header:
+three rows of block characters squeezed beside text blur together in a
+terminal font, and a blur greets you worse than nothing.
+
+The chat header carries the **wordmark** instead, four rows of two-column
+strokes beside three lines of facts. The lesson behind dropping the mascot was
+about stroke width, not about having a mark: a one-column stroke is exactly
+what fuses, and two columns stay separable at any sane font size. A narrow
+terminal still gets the single line.
 
 ## Development
 

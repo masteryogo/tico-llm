@@ -11,6 +11,14 @@ você deixar.
 [![Licença: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
+## Documentação
+
+- **[Guia do usuário](docs/guia-do-usuario.md)** - instalação, os três modos,
+  seus próprios documentos, onde ficam seus arquivos e o que fazer quando algo
+  quebra. Escrito para quem não sabe de antemão o que é um GGUF.
+- **[Arquitetura](docs/architecture.md)** - o formato do sistema, a superfície
+  HTTP e as razões por trás das decisões que parecem estranhas de fora.
+
 ---
 
 ## Por que ele existe
@@ -274,10 +282,15 @@ Elements (`U+2580–U+259F`), então aparece igual no terminal e nos assets:
 parado  pensando  pronto
 ```
 
-Ele aparece em `tico version`, com espaço em volta. No cabeçalho do chat
-não: três linhas de blocos espremidas ao lado de texto se fundem num borrão na
-fonte do terminal, e um borrão cumprimenta pior que nada. Lá o cabeçalho é uma
-linha só.
+Ele aparece em `tico version`, com espaço em volta. No cabeçalho do chat não:
+três linhas de blocos espremidas ao lado de texto se fundem num borrão na
+fonte do terminal, e um borrão cumprimenta pior que nada.
+
+O cabeçalho do chat leva o **wordmark**, quatro linhas de traços de duas
+colunas ao lado de três linhas de fatos. A lição por trás de remover o mascote
+era sobre largura de traço, não sobre ter marca: traço de uma coluna é
+justamente o que funde, e duas colunas continuam separáveis em qualquer
+tamanho de fonte sensato. Terminal estreito continua recebendo a linha única.
 
 ## Desenvolvimento
 

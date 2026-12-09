@@ -42,3 +42,8 @@ Thumbs.db
 .vscode/
 .idea/
 desktop/.test-build/
+
+# Working notes, not documentation. docs/ itself is versioned - these are the
+# drafts that produced the code and would age into lies the moment it moved on.
+docs/plano-*.md
+docs/design/

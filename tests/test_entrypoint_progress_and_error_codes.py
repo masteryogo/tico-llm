@@ -20,7 +20,7 @@ from tico_llm import __version__
 from tico_llm.cli.main import DEFAULT_DAEMON_URL, app
 from tico_llm.cli.theme import CLIContext, HonestDownloadProgress
 from tico_llm.core.config import TicoSettings
-from tico_llm.core.service import current_user_id, windows_task_xml
+from tico_llm.core.service import RUN_KEY, RUN_VALUE, build_plan
 
 
 def test_bare_tico_opens_the_chat_instead_of_printing_help() -> None:
@@ -359,18 +359,42 @@ def test_a_real_download_still_closes_its_bar_at_its_own_size(monkeypatch: Any) 
         assert task.completed == 4_000_000_000
 
 
-def test_windows_autostart_names_the_account_that_registers_it() -> None:
-    """Without <UserId> schtasks treats the task as machine-wide and denies it."""
-    xml = windows_task_xml(
-        ["C:\\tico.exe", "serve"],
+def test_windows_autostart_uses_the_user_hive_not_the_scheduler() -> None:
+    """Registering a scheduled task can be refused outright; HKCU cannot.
+
+    Found by installing as an ordinary user: no task could be created at all,
+    not even a six-line one opening Notepad, in the root folder or in one of
+    its own - while the folder's ACL granted write to Authenticated Users.
+    Something above that ACL says no, and `tico setup` ends with the autostart
+    prompt, so it failed on the default path.
+    """
+    plan = build_plan(TicoSettings(), platform="windows")
+    assert plan.register[0][:2] == ["reg", "add"]
+    assert RUN_KEY in plan.register[0]
+    assert RUN_VALUE in plan.register[0]
+    assert plan.writes_definition is False
+    assert not any(argv[0] == "schtasks" for argv in plan.register)
+
+
+def test_uninstall_also_clears_a_task_left_by_an_older_version() -> None:
+    """Upgrading must not leave two autostart entries racing each other."""
+    plan = build_plan(TicoSettings(), platform="windows")
+    assert any(argv[0] == "schtasks" and "/Delete" in argv for argv in plan.unregister)
+
+
+def test_windows_status_points_at_the_registry_not_a_missing_file() -> None:
+    """No file is written now; naming one would misdirect anyone debugging."""
+    plan = build_plan(TicoSettings(), platform="windows")
+    assert plan.location == RUN_KEY + "\\" + RUN_VALUE
+    assert "autostart-task.xml" not in plan.location
+
+
+def test_the_autostart_command_runs_the_windowless_executable() -> None:
+    """A console executable in the Run key flashes a window at every sign-in."""
+    plan = build_plan(
         TicoSettings(),
-        user_id="DESKTOP-TEST\\someone",
+        platform="windows",
+        gui_executable="C:\\Tico\\tico-daemon.exe",
     )
-    assert "<UserId>DESKTOP-TEST\\someone</UserId>" in xml
-    assert xml.index("<UserId>") < xml.index("<LogonType>")
-
-
-def test_the_account_falls_back_to_the_bare_user_without_a_domain() -> None:
-    """A machine with no USERDOMAIN still gets a usable principal."""
-    assert current_user_id({"USERNAME": "ana", "USERDOMAIN": "WORK"}) == "WORK\\ana"
-    assert current_user_id({"USERNAME": "ana"}) == "ana"
+    assert "tico-daemon.exe" in plan.content
+    assert "serve" in plan.content

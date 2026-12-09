@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
+### Changed
+
+- **Windows autostart now uses the user's own `Run` key instead of the Task
+  Scheduler.** Registering a scheduled task can be refused outright, and on the
+  machine where this was found no task could be created at all - not even a
+  six-line one opening Notepad, neither in the root folder nor in a subfolder
+  of its own - while the folder's ACL plainly granted write to Authenticated
+  Users. Group policy, MDM or security software sits above that ACL. Since the
+  autostart prompt closes every `tico setup`, the failure met users on the
+  default path. `HKCU\...\CurrentVersion\Run` cannot be refused that way: it
+  is the user's own hive, and it is what Docker Desktop, Steam and Chrome use.
+  Uninstalling still deletes a task left by an older version, so upgrading does
+  not leave two entries starting the daemon twice.
+
+  The price is honest: the `Run` key does not restart the daemon if it crashes,
+  which the scheduler did. It also partly took that back, ending tasks with
+  `TerminateProcess` and leaving `llama-server` orphaned with gigabytes of
+  weights resident. The install message now states which guarantee you get.
+
+### Added
+
+- **`tico-daemon`, an entry point built without a console.** A `Run` key value
+  pointing at the ordinary `tico.exe` would flash a console window at every
+  sign-in, because it is a console executable; `[project.gui-scripts]` builds
+  this one into the Windows GUI subsystem instead. That subsystem hands the
+  process no standard streams, so the entry point redirects `stdout` and
+  `stderr` to `~/.tico/logs/daemon.log` before importing anything that logs -
+  line-buffered, so a hang does not swallow the lines that explain it, and
+  appended, so a restart does not erase the previous crash.
+
+### Fixed
+
+- **The `<UserId>` added to the scheduled task in 0.3.0 fixed nothing.** It was
+  a plausible reading of "Access denied" that was never tested against a
+  minimal task, which would have refuted it in a minute. Both the XML and the
+  helper that built it are gone.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

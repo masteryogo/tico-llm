@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tico-llm"
-version = "0.3.0"
+version = "0.3.1"
 description = "Local-first lightweight LLM daemon, hybrid router, and RAG for any PC (4GB+ RAM)"
 readme = "README.md"
 license = "MIT"
@@ -68,6 +68,11 @@ Changelog = "https://github.com/masteryogo/tico-llm/blob/main/CHANGELOG.md"
 
 [project.scripts]
 tico = "tico_llm.cli.main:app"
+
+# Built into the Windows GUI subsystem, so autostart opens no console window.
+# Harmless elsewhere: on Linux and macOS it is an ordinary console script.
+[project.gui-scripts]
+tico-daemon = "tico_llm.cli.daemon_entry:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["tico_llm"]

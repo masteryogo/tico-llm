@@ -7,7 +7,6 @@ here registers a real service or kills a real process.
 from __future__ import annotations
 
 import plistlib
-import xml.etree.ElementTree as ET
 from configparser import ConfigParser
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from tico_llm.core.local_runtime import (
     reap_stale_servers,
 )
 from tico_llm.core.service import (
+    RUN_KEY,
     SERVICE_LABEL,
     TASK_NAME,
     UNIT_NAME,
@@ -127,18 +127,22 @@ def test_launchd_plist_is_valid_and_runs_at_load(
     assert "AbandonProcessGroup" not in parsed
 
 
-def test_windows_task_xml_is_valid_and_hidden(
+def test_windows_plan_registers_a_run_key_value(
     settings: TicoSettings, tmp_path: Path
 ) -> None:
+    """The scheduler is gone: a task can be refused, the user's own hive cannot."""
     plan = build_plan(
-        settings, platform="windows", executable=r"C:\Tico\tico.exe", home=tmp_path
+        settings,
+        platform="windows",
+        gui_executable=r"C:\Tico\tico-daemon.exe",
+        home=tmp_path,
     )
-    root = ET.fromstring(plan.content)
-    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
-    assert root.find(".//t:LogonTrigger", ns) is not None
-    assert root.find(".//t:Hidden", ns).text == "true"
-    assert root.find(".//t:Command", ns).text == r"C:\Tico\tico.exe"
-    assert TASK_NAME in plan.register[0]
+    assert plan.register[0][:2] == ["reg", "add"]
+    assert RUN_KEY in plan.register[0]
+    assert r"C:\Tico\tico-daemon.exe" in plan.content
+    # The old task is still deleted on uninstall, so an upgrade from 0.3.0 or
+    # earlier does not leave two entries starting the daemon twice.
+    assert any(TASK_NAME in argv for argv in plan.unregister)
 
 
 def test_a_path_with_spaces_survives_each_format(tmp_path: Path) -> None:
@@ -154,15 +158,19 @@ def test_a_path_with_spaces_survives_each_format(tmp_path: Path) -> None:
     assert plistlib.loads(plist.content.encode())["ProgramArguments"][0] == exe
 
 
-def test_xml_special_characters_are_escaped(tmp_path: Path) -> None:
+def test_a_windows_path_with_spaces_is_quoted_for_the_run_key(
+    tmp_path: Path,
+) -> None:
+    """The Run key holds one command line, so the exe path must quote itself."""
     settings = TicoSettings(data_dir=tmp_path)
     plan = build_plan(
-        settings, platform="windows", executable=r"C:\a&b\tico.exe", home=tmp_path
+        settings,
+        platform="windows",
+        gui_executable=r"C:\Program Files\Tico\tico-daemon.exe",
+        home=tmp_path,
     )
-    # Would be malformed XML if unescaped; ET.fromstring is the assertion.
-    root = ET.fromstring(plan.content)
-    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
-    assert root.find(".//t:Command", ns).text == r"C:\a&b\tico.exe"
+    expected = chr(34) + r"C:\Program Files\Tico\tico-daemon.exe" + chr(34)
+    assert plan.content.startswith(expected)
 
 
 # ---------------------------------------------------------------------------
@@ -177,14 +185,12 @@ def test_write_definition_creates_parents(settings: TicoSettings, tmp_path: Path
     assert path.read_text(encoding="utf-8") == plan.content
 
 
-def test_windows_definition_is_written_as_utf16(
+def test_windows_writes_no_definition_file(
     settings: TicoSettings, tmp_path: Path
 ) -> None:
-    """schtasks rejects the file when the bytes contradict the XML declaration."""
+    """The entry lives in the registry; an empty XML beside it would be litter."""
     plan = build_plan(settings, platform="windows", home=tmp_path)
-    path = write_definition(plan)
-    assert path.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff")
-    assert path.read_text(encoding="utf-16").startswith("<?xml")
+    assert plan.writes_definition is False
 
 
 def test_launchd_log_directory_is_created(settings: TicoSettings, tmp_path: Path) -> None:

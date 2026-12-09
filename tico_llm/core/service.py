@@ -30,25 +30,14 @@ Platform = Literal["linux", "darwin", "windows"]
 SERVICE_LABEL = "dev.tico.daemon"
 #: systemd unit file name, used with ``systemctl --user``.
 UNIT_NAME = "tico.service"
-#: Display name of the Windows scheduled task.
+#: Display name of the Windows scheduled task. Kept so an entry registered by
+#: an older version can still be found and removed.
 TASK_NAME = "Tico Daemon"
-
-
-def current_user_id(env: dict[str, str] | None = None) -> str:
-    r"""``DOMAIN\user`` for the Windows task's ``<UserId>``.
-
-    Without a ``<UserId>`` the Task Scheduler treats the definition as a
-    machine-wide task, and registering one in the root folder requires
-    elevation - which is why ``schtasks /Create`` answered "Access denied"
-    on every ordinary install. Naming the current account makes it a personal
-    task, which an unprivileged user may register.
-    """
-    source = os.environ if env is None else env
-    user = source.get("USERNAME", "")
-    domain = source.get("USERDOMAIN", "")
-    if domain and user:
-        return domain + "\\" + user
-    return user
+#: Registry path and value name of the Windows autostart entry.
+RUN_KEY = "HKCU" + chr(92) + chr(92).join(
+    ["Software", "Microsoft", "Windows", "CurrentVersion", "Run"]
+)
+RUN_VALUE = "Tico"
 
 
 class UnsupportedPlatformError(RuntimeError):
@@ -86,6 +75,20 @@ def daemon_command(settings: TicoSettings, *, executable: str | None = None) -> 
     else:
         launcher = [sys.executable, "-m", "tico_llm.cli.main"]
     return [*launcher, "serve", "--host", settings.host, "--port", str(settings.port)]
+
+
+def windowless_executable(executable: str | None = None) -> str | None:
+    """Absolute path to ``tico-daemon``, the entry built without a console.
+
+    Returns None when it cannot be found, which makes the caller fall back to
+    ``tico`` - correct but noisy, since a console executable started from the
+    Run key flashes a window at every sign-in. It is missing only when the
+    package was installed before this entry point existed.
+    """
+    if executable:
+        return executable
+    found = shutil.which("tico-daemon")
+    return str(Path(found).resolve()) if found else None
 
 
 def _quote_systemd(argv: list[str]) -> str:
@@ -166,66 +169,6 @@ def launchd_plist(argv: list[str], settings: TicoSettings) -> str:
 """
 
 
-def windows_task_xml(
-    argv: list[str], settings: TicoSettings, user_id: str | None = None
-) -> str:
-    """A Task Scheduler definition, registered with ``schtasks /Create /XML``.
-
-    The XML form is used instead of ``schtasks`` flags because the flags cannot
-    express ``Hidden`` (no console window on every logon) or the restart policy.
-
-    Caveat worth knowing: Task Scheduler ends a task with ``TerminateProcess``,
-    which delivers no signal Python can catch on Windows. The daemon therefore
-    does not run its shutdown path, and a running ``llama-server`` is left
-    orphaned. Linux and macOS do not share this flaw.
-    """
-    program = xml_escape(argv[0])
-    arguments = xml_escape(" ".join(argv[1:]))
-    workdir = xml_escape(str(settings.data_dir))
-    account = xml_escape(user_id if user_id is not None else current_user_id())
-    return f"""<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>Starts the Tico local LLM daemon when you sign in.</Description>
-    <URI>\\{TASK_NAME}</URI>
-  </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <UserId>{account}</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <Enabled>true</Enabled>
-    <Hidden>true</Hidden>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>3</Count>
-    </RestartOnFailure>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>{program}</Command>
-      <Arguments>{arguments}</Arguments>
-      <WorkingDirectory>{workdir}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"""
-
-
 @dataclass(frozen=True)
 class ServicePlan:
     """Everything needed to install, remove or inspect the autostart entry.
@@ -245,8 +188,23 @@ class ServicePlan:
     extra_dirs: list[Path] = field(default_factory=list)
     #: True when removing the entry should also delete ``definition_path``.
     removes_definition_file: bool = True
+    #: False when the entry lives entirely in the manager's own store, so there
+    #: is no file to write - the Windows registry key, for instance.
+    writes_definition: bool = True
     #: Human-readable note surfaced by the CLI after a successful install.
     note: str | None = None
+
+    @property
+    def location(self) -> str:
+        """Where the registered entry actually lives, for the CLI to report.
+
+        On Windows that is a registry value, not a file: showing the path of a
+        definition that is never written would send anyone debugging their
+        autostart to an absent file.
+        """
+        if self.platform == "windows":
+            return RUN_KEY + "\\" + RUN_VALUE
+        return str(self.definition_path)
 
 
 def _home(override: Path | None = None) -> Path:
@@ -258,6 +216,7 @@ def build_plan(
     *,
     platform: Platform | None = None,
     executable: str | None = None,
+    gui_executable: str | None = None,
     linger: bool = False,
     home: Path | None = None,
 ) -> ServicePlan:
@@ -272,6 +231,8 @@ def build_plan(
     target = platform or current_platform()
     argv = daemon_command(settings, executable=executable)
     base = _home(home)
+    if target == "windows":
+        gui_executable = windowless_executable(gui_executable) or executable
 
     if target == "linux":
         path = base / ".config" / "systemd" / "user" / UNIT_NAME
@@ -309,19 +270,38 @@ def build_plan(
             note=str(settings.data_dir / "logs" / "daemon.log"),
         )
 
-    # Windows: the task lives in the Task Scheduler store, so the XML on disk is
-    # only an input to schtasks. Keeping it lets `tico service status` show what
-    # was registered without parsing the scheduler's own export.
-    path = settings.data_dir / "autostart-task.xml"
+    # Windows: a value under the user's own Run key, not a scheduled task.
+    #
+    # The Task Scheduler was the obvious choice and was wrong. Registering a
+    # task can be refused outright - on the machine where this was found, no
+    # task could be created at all, not even a six-line one opening Notepad,
+    # neither in the root folder nor in a subfolder of its own, while the
+    # folder's ACL plainly granted write to Authenticated Users. Group policy,
+    # MDM or security software sits above that ACL, and `tico setup` ends with
+    # the autostart prompt, so the failure met users on the default path.
+    #
+    # The Run key cannot be refused that way: it is HKCU, the user's own hive.
+    # It is also what Docker Desktop, Steam and Chrome use. The price is no
+    # restart-on-failure, which the scheduler offered - and partly took back,
+    # since it ends tasks with TerminateProcess, leaving llama-server orphaned
+    # with gigabytes of weights resident.
+    command = subprocess.list2cmdline(daemon_command(settings, executable=gui_executable))
     return ServicePlan(
         platform="windows",
-        definition_path=path,
-        content=windows_task_xml(argv, settings),
+        definition_path=settings.data_dir / "autostart-task.xml",
+        content=command,
         argv=argv,
-        register=[["schtasks", "/Create", "/TN", TASK_NAME, "/XML", str(path), "/F"]],
-        unregister=[["schtasks", "/Delete", "/TN", TASK_NAME, "/F"]],
-        status=["schtasks", "/Query", "/TN", TASK_NAME],
+        register=[["reg", "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", command, "/f"]],
+        unregister=[
+            ["reg", "delete", RUN_KEY, "/v", RUN_VALUE, "/f"],
+            ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"],
+        ],
+        status=["reg", "query", RUN_KEY, "/v", RUN_VALUE],
+        # The old scheduled task is deleted alongside its XML, so upgrading
+        # from 0.3.0 or earlier does not leave two autostart entries behind.
         removes_definition_file=True,
+        writes_definition=False,
+        note=str(settings.data_dir / "logs" / "daemon.log"),
     )
 
 
@@ -377,7 +357,8 @@ def write_definition(plan: ServicePlan) -> Path:
 
 def install(plan: ServicePlan) -> list[CommandResult]:
     """Write the definition and register it with the platform's service manager."""
-    write_definition(plan)
+    if plan.writes_definition:
+        write_definition(plan)
     results: list[CommandResult] = []
     for argv in plan.register:
         result = _run(argv)

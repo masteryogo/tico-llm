@@ -262,9 +262,10 @@ EN: Final[dict[str, str]] = {
     "service.logs_at": "Logs: {path}",
     "service.daemon_up": "Daemon is responding at http://{host}:{port}",
     "service.daemon_down": "Daemon is not responding yet at http://{host}:{port}",
-    "service.windows_orphan_note": (
-        "On Windows the scheduler stops the daemon abruptly, so a model server "
-        "may outlive it. Tico clears a stale one on the next start."
+    "service.windows_no_restart_note": (
+        "On Windows Tico starts from your own Run key, which needs no admin "
+        "rights. It does not restart the daemon if it crashes: that waits for "
+        "the next sign-in, or `tico serve`."
     ),
     "service.next_autostart": "tico service status",
     "tui.cmd.model": "Open the visual model picker",
@@ -650,9 +651,10 @@ PT_BR: Final[dict[str, str]] = {
     "service.logs_at": "Logs: {path}",
     "service.daemon_up": "O daemon responde em http://{host}:{port}",
     "service.daemon_down": "O daemon ainda não responde em http://{host}:{port}",
-    "service.windows_orphan_note": (
-        "No Windows o agendador encerra o daemon de forma abrupta, então um "
-        "servidor de modelo pode sobreviver a ele. O Tico limpa o resíduo no próximo início."
+    "service.windows_no_restart_note": (
+        "No Windows o Tico sobe pela chave Run do seu usuário, que não exige "
+        "administrador. Ela não reinicia o daemon se ele cair: isso espera o "
+        "próximo logon, ou `tico serve`."
     ),
     "service.next_autostart": "tico service status",
     "tui.cmd.model": "Abrir seletor visual de modelos",

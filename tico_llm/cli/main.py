@@ -475,7 +475,7 @@ def _maybe_enable_autostart(ui: CLIContext, choice: bool | None) -> bool:
         )
         return False
     if plan.platform == "windows":
-        ui.render_warning(t("service.windows_orphan_note"))
+        ui.render_warning(t("service.windows_no_restart_note"))
     ui.log_line("service", t("service.installed"))
     return True
 
@@ -1033,13 +1033,13 @@ def service_install(
         )
         raise typer.Exit(EXIT_RUNTIME)
 
-    details = [t("service.definition_at", path=plan.definition_path)]
+    details = [t("service.definition_at", path=plan.location)]
     if plan.note:
         details.append(t("service.logs_at", path=plan.note))
     for line in details:
         ui.log_line("service", line)
     if plan.platform == "windows":
-        ui.render_warning(t("service.windows_orphan_note"))
+        ui.render_warning(t("service.windows_no_restart_note"))
 
     ui.step_done(t("service.installed"), next_steps=[t("service.next_autostart")])
 
@@ -1084,7 +1084,7 @@ def service_status(ctx: typer.Context) -> None:
             else t("service.not_registered"),
             "",
         ),
-        (t("service.definition_at", path=plan.definition_path), ""),
+        (t("service.definition_at", path=plan.location), ""),
         (
             t("service.daemon_up", host=settings.host, port=settings.port)
             if alive

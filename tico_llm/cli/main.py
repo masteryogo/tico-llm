@@ -59,10 +59,16 @@ from tico_llm.core.service import (
 )
 from tico_llm.core.storage import PocketStorage
 
+#: Where the daemon listens unless --url says otherwise. Shared so that
+#: bare `tico` and `tico chat` cannot drift apart.
+DEFAULT_DAEMON_URL = "http://127.0.0.1:8000"
+
 app = typer.Typer(
     name="tico",
     help=t("app.help"),
-    no_args_is_help=True,
+    # Bare `tico` opens the chat instead of printing help, the way
+    # `claude`, `codex` and `agy` behave. Help stays on `tico --help`.
+    no_args_is_help=False,
     pretty_exceptions_enable=False,
     add_completion=False,
 )
@@ -99,7 +105,7 @@ def _emit_json(payload: Any) -> None:
     sys.stdout.flush()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main_callback(
     ctx: typer.Context,
     color: ColorMode = typer.Option(
@@ -114,8 +120,26 @@ def main_callback(
         help=t("doctor.verbose_help"),
     ),
 ) -> None:
-    """Global terminal and accessibility options."""
+    """Global terminal and accessibility options; bare `tico` opens the chat."""
     ctx.obj = {"color": color, "verbose": verbose}
+    if ctx.invoked_subcommand is not None:
+        return
+
+    # The defaults are repeated from `chat` rather than invoked through Click:
+    # that command's defaults are typer.Option objects, so ctx.invoke would
+    # hand the function OptionInfo instances instead of values.
+    code = run_chat_command(
+        ctx=_get_ctx(ctx),
+        prompt=None,
+        url=DEFAULT_DAEMON_URL,
+        model="auto",
+        routing_mode=None,
+        use_rag=False,
+        auto_start_daemon=True,
+        inline_mode=False,
+    )
+    if code != 0:
+        raise typer.Exit(code)
 
 
 @app.command(help=t("version.help"))
@@ -138,7 +162,7 @@ def version(
     art = Text("\n".join(ui.mascot("excited")), style="accent")
     info = Text.from_markup(
         f"[accent.bold]tico[/accent.bold] [strong]{__version__}[/strong]\n"
-        f"[muted]IA local primeiro, nuvem gratuita no fallback[/muted]"
+        f"[muted]{t('version.tagline')}[/muted]"
     )
     grid = Table.grid(padding=(0, 3))
     grid.add_column(no_wrap=True)
@@ -750,7 +774,7 @@ def serve(
 def chat(
     ctx: typer.Context,
     prompt: str | None = typer.Argument(None, help=t("chat.prompt_arg_help")),
-    url: str = typer.Option("http://127.0.0.1:8000", "--url", help=t("chat.url_help")),
+    url: str = typer.Option(DEFAULT_DAEMON_URL, "--url", help=t("chat.url_help")),
     model: str = typer.Option("auto", "--model", "-m", help=t("chat.model_help")),
     routing_mode: RoutingMode | None = typer.Option(
         None, "--mode", help=t("chat.mode_help")

@@ -97,6 +97,9 @@ export default function App() {
   const [useRag, setUseRag] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  // True while the stream pacer holds a block, so the transcript can show
+  // that the pause is deliberate rather than a hang. See streamPacing.ts.
+  const [holding, setHolding] = useState(false);
   const [busyLocal, setBusyLocal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
@@ -125,6 +128,8 @@ export default function App() {
 
   // Memoised so the mount effect can depend on it honestly; it only changes
   // when the locale does, because the error copy is locale-specific.
+  const isDownloading = Boolean(status?.local_runtime.download);
+
   const refreshAll = useCallback(async () => {
     try {
       const [st, cat, convs, docs] = await Promise.all([
@@ -175,9 +180,14 @@ export default function App() {
           setError(null);
         })
         .catch(() => {});
-    }, 6000);
+      // 6 s is fine for idle telemetry but far too slow to read as progress,
+      // so poll every second while a download is actually moving.
+    }, isDownloading ? 1000 : 6000);
     return () => clearInterval(timer);
-  }, []);
+    // Depend on the boolean, not on the progress object: the object's identity
+    // changes on every poll, which would tear down and rebuild the interval
+    // each second instead of switching cadence once.
+  }, [isDownloading]);
 
   useEffect(() => {
     document.documentElement.setAttribute("lang", locale);
@@ -342,6 +352,7 @@ export default function App() {
               return next;
             });
           },
+          onHolding: setHolding,
           onToken: (tok) => {
             setMessages((prev) => {
               const next = [...prev];
@@ -439,6 +450,14 @@ export default function App() {
     Math.min(55, ((ramTotal - safeCeiling) / ramTotal) * 100)
   );
   const activeRssGb = localReady ? (status?.local_runtime.rss_mb ?? 0) / 1024 : 0;
+  // startLocal() blocks for the whole download, so this field - polled from
+  // /api/status, which never takes the runtime lock - is the only sign the
+  // user gets that gigabytes are moving.
+  const download = status?.local_runtime.download ?? null;
+  const downloadPct =
+    download && download.total_bytes > 0
+      ? (download.downloaded_bytes / download.total_bytes) * 100
+      : null;
   const plannedRamGb = status?.recommended.estimated_ram_gb ?? 0;
   const usablePct = 100 - reservePct;
   const activeFillPct = Math.min(usablePct, (activeRssGb / ramTotal) * 100);
@@ -623,6 +642,27 @@ export default function App() {
             <div className="meter-reserve-zone" style={{ width: `${reservePct}%` }} />
           </div>
 
+          {download && (
+            <div className="meter-download">
+              <div className="meter-download-label">
+                <span>{download.model_id}</span>
+                <span>
+                  {downloadPct !== null
+                    ? `${downloadPct.toFixed(0)}%`
+                    : `${(download.downloaded_bytes / 1e9).toFixed(2)} GB`}
+                </span>
+              </div>
+              <div className="meter-track">
+                {/* No content-length means no honest percentage: an invented
+                    bar reads as a stuck one, so show bytes instead. */}
+                <div
+                  className="meter-fill-download"
+                  style={{ width: `${downloadPct ?? 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="meter-caption">
             <span className="meter-model-id">
               {localReady
@@ -783,6 +823,7 @@ export default function App() {
                           <MarkdownProse
                             content={m.content}
                             streaming={sending && idx === messages.length - 1}
+                            holding={holding && idx === messages.length - 1}
                           />
 
                           {m.rag_sources && m.rag_sources.length > 0 && (

@@ -42,8 +42,24 @@ export interface ModelRuntimePlan {
   warnings: string[];
 }
 
+/**
+ * A model download the daemon is running.
+ *
+ * startLocal() blocks for the whole download - gigabytes on a first run - and
+ * reports nothing until it returns. /api/status stays readable throughout,
+ * because it never takes the runtime lock, so polling it is the only way to
+ * see the work while it happens.
+ */
+export interface DownloadProgress {
+  model_id: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+}
+
 export interface RuntimeStatus {
   state: "stopped" | "starting" | "ready" | "error";
+  /** Present only while weights are being fetched. */
+  download: DownloadProgress | null;
   model_id: string | null;
   model_name: string | null;
   pid: number | null;
@@ -250,6 +266,8 @@ export const api = {
     }),
 };
 
+import { PacedEmitter } from "./streamPacing";
+
 export interface StreamMeta {
   provider: string;
   model: string;
@@ -268,7 +286,14 @@ export async function streamChat(
   },
   callbacks: {
     onMeta: (meta: StreamMeta) => void;
+    /**
+     * Receives blocks of text, not single tokens: a CPU-bound model emits a
+     * few tokens per second, and one fragment per repaint reads as stuttering.
+     * See streamPacing.ts.
+     */
     onToken: (token: string) => void;
+    /** True while a block is being held, so the caller can show a `...`. */
+    onHolding?: (holding: boolean) => void;
   }
 ): Promise<void> {
   const resp = await fetch(`${daemonUrl}/v1/chat/completions`, {
@@ -301,36 +326,58 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() ?? "";
+  const pacer = new PacedEmitter();
+  const paint = (text: string) => {
+    if (text) callbacks.onToken(text);
+  };
+  // feed() only runs when a token arrives, so a stream that goes quiet would
+  // leave its last block invisible until the connection closed. This interval
+  // also drives the holding indicator: without it, the deliberate wait between
+  // blocks is indistinguishable from a hang.
+  const ticker = setInterval(() => {
+    const overdue = pacer.due();
+    if (overdue) paint(overdue);
+    callbacks.onHolding?.(pacer.holding);
+  }, 120);
 
-    for (const part of parts) {
-      const line = part.split("\n").find((l) => l.startsWith("data: "));
-      if (!line) continue;
-      const raw = line.slice(6).trim();
-      if (raw === "[DONE]") return;
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed.tico || parsed.rag_sources) {
-          callbacks.onMeta({
-            provider: parsed.tico?.provider ?? baseMeta.provider,
-            model: parsed.tico?.model ?? baseMeta.model,
-            fallback_used: parsed.tico?.fallback_used ?? baseMeta.fallback_used,
-            latency_ms: parsed.tico?.latency_ms,
-            rag_sources: parsed.rag_sources,
-          });
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() ?? "";
+
+      for (const part of parts) {
+        const line = part.split("\n").find((l) => l.startsWith("data: "));
+        if (!line) continue;
+        const raw = line.slice(6).trim();
+        if (raw === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed.tico || parsed.rag_sources) {
+            callbacks.onMeta({
+              provider: parsed.tico?.provider ?? baseMeta.provider,
+              model: parsed.tico?.model ?? baseMeta.model,
+              fallback_used: parsed.tico?.fallback_used ?? baseMeta.fallback_used,
+              latency_ms: parsed.tico?.latency_ms,
+              rag_sources: parsed.rag_sources,
+            });
+          }
+          const token = parsed.choices?.[0]?.delta?.content;
+          if (typeof token === "string" && token.length > 0) {
+            paint(pacer.feed(token) ?? "");
+          }
+        } catch {
+          // Ignore non-JSON keepalive lines
         }
-        const token = parsed.choices?.[0]?.delta?.content;
-        if (typeof token === "string" && token.length > 0) {
-          callbacks.onToken(token);
-        }
-      } catch {
-        // Ignore non-JSON keepalive lines
       }
     }
+  } finally {
+    clearInterval(ticker);
+    // The tail of a response only ever reaches the caller through flush();
+    // without it the last partial block is silently dropped.
+    paint(pacer.flush());
+    callbacks.onHolding?.(false);
   }
 }

@@ -540,6 +540,33 @@ textarea {
   border-left: 1px solid var(--hairline-strong);
 }
 
+/* Download progress, shown inside the memory card while weights are fetched.
+   It sits above the caption so the model being downloaded reads next to the
+   model currently in memory, which are not the same thing during a switch. */
+.meter-download {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.meter-download-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.meter-fill-download {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--cobalt);
+  /* Matches .meter-fill-planned: the bar must not appear to jump between
+     polls, which at one second apart would read as instability. */
+  transition: width 220ms ease-out;
+}
+
 .meter-caption {
   display: flex;
   justify-content: space-between;

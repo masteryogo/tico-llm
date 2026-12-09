@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from textual.containers import Vertical
+from textual.containers import VerticalScroll
 from textual.widgets import OptionList, Static
 
 from tico_llm.cli.i18n import t
@@ -40,6 +40,9 @@ class FakeTuiRuntime:
     def __init__(self, settings: TicoSettings, slow: bool = False) -> None:
         self.settings = settings
         self.is_ready = True
+        #: Mirrors LocalLlamaRuntime: the router reads it before taking the
+        #: runtime lock, because start() holds that lock for a whole download.
+        self.download_progress = None
         self.active_model_id = "qwen2.5-3b-q4"
         self.slow = slow
         self.received_messages: list[list[dict[str, Any]]] = []
@@ -149,7 +152,7 @@ async def test_tui_shortcuts_tab_mode_ctrl_b_sidebar_and_ctrl_m_modal(tmp_path: 
             await pilot.pause()
 
             # Sidebar starts hidden (Claude Code clean canvas), Ctrl+B toggles it open
-            sidebar = app.query_one("#sidebar", Vertical)
+            sidebar = app.query_one("#sidebar", VerticalScroll)
             assert not sidebar.has_class("visible")
             await pilot.press("ctrl+b")
             await pilot.pause()
@@ -171,6 +174,81 @@ async def test_tui_shortcuts_tab_mode_ctrl_b_sidebar_and_ctrl_m_modal(tmp_path: 
             await pilot.press("escape")
             await pilot.pause()
             assert not isinstance(app.screen, ModelPickerModal)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_tui_slash_popup_lists_all_commands(tmp_path: Path) -> None:
+    client, _ = _make_asgi_client(tmp_path)
+    app = TicoTuiApp(
+        daemon_url="http://testdaemon",
+        initial_mode="local",
+        workspace_root=tmp_path,
+        http_client=client,
+    )
+    try:
+        async with app.run_test(size=(110, 34)) as pilot:
+            await pilot.pause()
+            popup = app.query_one("#completion-popup", OptionList)
+
+            await pilot.press("/")
+            await pilot.pause()
+            assert popup.has_class("visible")
+            assert popup.option_count >= 12
+            popup.highlighted = popup.option_count - 1
+            await pilot.pause()
+            labels = [str(opt.prompt) for opt in popup.options]
+            assert any("/sair" in s for s in labels)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_tui_sidebar_scrollable_in_compact_terminal(tmp_path: Path) -> None:
+    client, _ = _make_asgi_client(tmp_path)
+    app = TicoTuiApp(
+        daemon_url="http://testdaemon",
+        initial_mode="local",
+        workspace_root=tmp_path,
+        http_client=client,
+    )
+    try:
+        async with app.run_test(size=(110, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+b")
+            await pilot.pause()
+            sidebar = app.query_one("#sidebar", VerticalScroll)
+            assert sidebar.has_class("visible")
+            assert getattr(sidebar, "allow_vertical_scroll", True) is True
+            assert sidebar.max_scroll_y >= 0
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_tui_click_transcript_and_frame_focus_input(tmp_path: Path) -> None:
+    client, _ = _make_asgi_client(tmp_path)
+    app = TicoTuiApp(
+        daemon_url="http://testdaemon",
+        initial_mode="local",
+        workspace_root=tmp_path,
+        http_client=client,
+    )
+    try:
+        async with app.run_test(size=(110, 34)) as pilot:
+            await pilot.pause()
+            composer = app.query_one("#composer-input", ComposerInput)
+
+            await pilot.click("#transcript")
+            await pilot.pause()
+            assert app.focused is composer
+
+            composer.blur()
+            await pilot.pause()
+            await pilot.click("#composer-frame")
+            await pilot.pause()
+            assert app.focused is composer
     finally:
         await client.aclose()
 

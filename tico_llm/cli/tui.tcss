@@ -20,6 +20,9 @@ Screen {
     border-right: solid #222938;
     padding: 1 1;
     display: none;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: #283044;
+    scrollbar-background: #12151e;
 }
 
 #sidebar.visible {
@@ -48,8 +51,9 @@ Screen {
 }
 
 #conv-options {
-    height: 1fr;
+    height: auto;
     min-height: 6;
+    max-height: 14;
     background: #141822;
     border: round #252d3d;
 }
@@ -172,6 +176,9 @@ Screen {
     background: #151924;
     border: round #3b4761;
     margin: 0 0 0 0;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: #3b4761;
+    scrollbar-background: #151924;
 }
 
 #completion-popup.visible {

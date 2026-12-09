@@ -24,6 +24,7 @@ from textual.worker import Worker
 
 from tico_llm import __version__
 from tico_llm.cli.i18n import t
+from tico_llm.cli.stream_pacing import PacedEmitter
 from tico_llm.cli.theme import MASCOT_BOTTOM, MASCOT_POSES, MASCOT_TOP
 from tico_llm.cli.tui_completer import (
     AttachedFile,
@@ -37,6 +38,7 @@ from tico_llm.cli.tui_completer import (
 )
 from tico_llm.cli.tui_modals import HelpModal, ModelPickerModal, build_model_choices
 from tico_llm.core.config import RoutingMode
+from tico_llm.core.errors import describe
 
 MODE_CYCLE: tuple[RoutingMode, ...] = ("local", "auto", "cloud_free")
 MODE_BADGES: dict[RoutingMode, tuple[str, str]] = {
@@ -219,6 +221,9 @@ class AssistantTurnWidget(Vertical):
         self.mode = mode
         self._started = time.perf_counter()
         self._timer: Timer | None = None
+        #: provider, model, fallback - kept so the header can be re-rendered
+        #: with the pacing indicator without losing what it already showed.
+        self._engine: tuple[str, str, bool] = ("tico", "", False)
         self.header_widget = Static("▌ tico", classes="assistant-header")
         self.thinking_widget = Static(
             f"▞ Preparando motor ({mode})... 0.0s  (Esc interrompe)",
@@ -247,13 +252,26 @@ class AssistantTurnWidget(Vertical):
             self.thinking_widget.update(msg)
 
     def set_engine(self, provider: str, model: str, fallback: bool = False) -> None:
+        self._engine = (provider, model, fallback)
+        self._render_header()
+
+    def _render_header(self, pacing_frame: str = "") -> None:
+        provider, model, fallback = self._engine
         txt = Text("▌ ", style="bold #3fb950" if provider == "local" else "bold #58a6ff")
         txt.append(provider, style="bold #3fb950" if provider == "local" else "bold #58a6ff")
         if model:
             txt.append(f" · {model}", style="bold #e6eaf2")
         if fallback:
             txt.append("  ⚠ fallback", style="bold #e0a458")
+        if pacing_frame:
+            # The pacer is holding a block. Without this the interface looks
+            # stalled for exactly as long as it is deliberately waiting.
+            txt.append(f"  {pacing_frame}", style="#6b7488")
         self.header_widget.update(txt)
+
+    def set_pacing(self, holding: bool, frame: int = 0) -> None:
+        """Show that text is being held for the next block, or stop showing it."""
+        self._render_header("·" * (1 + frame % 3) if holding else "")
 
     def mark_first_token(self) -> float:
         if self._timer is not None:
@@ -365,7 +383,7 @@ class TicoTuiApp(App[int]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="workspace-row"):
-            with Vertical(id="sidebar"):
+            with VerticalScroll(id="sidebar"):
                 yield Static(t("tui.sb.hardware"), classes="sb-section-title")
                 yield Static(t("tui.sb.loading"), id="sb-hw-card", classes="sb-card")
                 yield Button(t("tui.sb.stop_engine"), id="btn-stop-local", classes="sb-btn")
@@ -490,6 +508,20 @@ class TicoTuiApp(App[int]):
 
     def _populate_conv_options(self) -> None:
         opt_list = self.query_one("#conv-options", OptionList)
+        signature = (
+            self.conversation_id,
+            [
+                (
+                    str(conv.get("id", "")),
+                    str(conv.get("title", t("tui.sb.untitled")))[:24],
+                    int(conv.get("message_count", 0)),
+                )
+                for conv in self._conversations_cache[:25]
+            ],
+        )
+        if getattr(self, "_conv_options_signature", None) == signature:
+            return
+        self._conv_options_signature = signature
         opt_list.clear_options()
         for conv in self._conversations_cache[:25]:
             cid = str(conv.get("id", ""))
@@ -595,11 +627,19 @@ class TicoTuiApp(App[int]):
         with contextlib.suppress(Exception):
             self.query_one("#hero-mascot", Static).update(_render_tico(pose))
 
-    def _append_notice(self, message: str, style: str = "#7d879c") -> None:
+    def _append_notice(self, message: str, style: str = "#7d879c") -> Static:
+        """Mount a one-line notice and return it, so it can be updated in place.
+
+        A download that reports progress must rewrite its own line; appending a
+        new one each second would bury the conversation under a transcript of
+        the progress bar.
+        """
         transcript = self.query_one("#transcript", VerticalScroll)
         txt = Text(f"  ⎿  {message}", style=style)
-        transcript.mount(Static(txt, classes="turn-notice"))
+        notice = Static(txt, classes="turn-notice")
+        transcript.mount(notice)
         transcript.scroll_end(animate=False)
+        return notice
 
     # --- Floating `/` & `@file` Autocomplete Popup ---
 
@@ -620,7 +660,11 @@ class TicoTuiApp(App[int]):
             self._hide_popup()
             return
 
-        candidates = suggest_completions(trigger, self.scanner, limit=8)
+        candidates = suggest_completions(
+            trigger,
+            self.scanner,
+            limit=None if trigger.kind == "slash" else 8,
+        )
         if not candidates:
             self._hide_popup()
             return
@@ -721,7 +765,7 @@ class TicoTuiApp(App[int]):
     # --- Key & Sidebar Actions ---
 
     def action_toggle_sidebar(self) -> None:
-        sb = self.query_one("#sidebar", Vertical)
+        sb = self.query_one("#sidebar", VerticalScroll)
         if sb.has_class("visible"):
             sb.remove_class("visible")
         else:
@@ -758,10 +802,52 @@ class TicoTuiApp(App[int]):
             )
             return
 
-        self._append_notice(
+        notice = self._append_notice(
             f"▞ Carregando {model_id} no llama-server (baixa automaticamente se necessario)...",
             style="#e07a5f",
         )
+
+        async def _watch_download() -> None:
+            """Rewrite the notice with download progress while /api/local/start runs.
+
+            The start request blocks for the whole download - gigabytes, on a
+            first run - and reports nothing until it returns. /api/status is
+            readable throughout because it never takes the runtime lock, so
+            polling it is the only way to see the work from here.
+            """
+            try:
+                while True:
+                    await asyncio.sleep(1.0)
+                    try:
+                        st = await self._http.get("/api/status", timeout=5.0)
+                        dl = (st.json().get("local_runtime") or {}).get("download")
+                    except Exception:
+                        continue  # a blip must not kill the watcher
+                    if not dl:
+                        continue
+                    done_gb = dl.get("downloaded_bytes", 0) / 1e9
+                    total_b = dl.get("total_bytes", 0)
+                    if total_b > 0:
+                        msg = t(
+                            "tui.notice.downloading",
+                            model_id=dl.get("model_id", model_id),
+                            pct=f"{100 * dl['downloaded_bytes'] / total_b:.0f}",
+                            done=f"{done_gb:.2f}",
+                            total=f"{total_b / 1e9:.2f}",
+                        )
+                    else:
+                        # No content-length: a percentage would be invented, and
+                        # a bar that lies reads as a bar that is stuck.
+                        msg = t(
+                            "tui.notice.downloading_unsized",
+                            model_id=dl.get("model_id", model_id),
+                            done=f"{done_gb:.2f}",
+                        )
+                    notice.update(Text(f"  ⎿  ▞ {msg}", style="#e07a5f"))
+            except asyncio.CancelledError:
+                raise
+
+        watcher = asyncio.ensure_future(_watch_download())
         try:
             resp = await self._http.post(
                 "/api/local/start",
@@ -784,8 +870,11 @@ class TicoTuiApp(App[int]):
             await self._fetch_all_state()
         except Exception as exc:
             self._append_notice(
-                f'✗ {t("tui.notice.start_failed", model_id=model_id, error=exc)}', "#ef5350"
+                f'✗ {t("tui.notice.start_failed", model_id=model_id, error=describe(exc))}',
+                "#ef5350",
             )
+        finally:
+            watcher.cancel()
 
     async def action_new_conversation(self) -> None:
         self.messages_history.clear()
@@ -834,6 +923,8 @@ class TicoTuiApp(App[int]):
     @on(Button.Pressed, "#btn-stop-local")
     async def _on_stop_local_pressed(self) -> None:
         await self._stop_local_engine()
+        with contextlib.suppress(Exception):
+            self.query_one("#composer-input", ComposerInput).focus()
 
     @on(Button.Pressed, "#btn-toggle-rag")
     def _on_toggle_rag_pressed(self) -> None:
@@ -842,10 +933,14 @@ class TicoTuiApp(App[int]):
         self._refresh_status_bar()
         state_lbl = "ativado" if self.use_rag else "desativado"
         self._append_notice(f"✓ RAG local {state_lbl}", "#3fb950" if self.use_rag else "#7d879c")
+        with contextlib.suppress(Exception):
+            self.query_one("#composer-input", ComposerInput).focus()
 
     @on(Button.Pressed, "#btn-new-conv")
     async def _on_new_conv_pressed(self) -> None:
         await self.action_new_conversation()
+        with contextlib.suppress(Exception):
+            self.query_one("#composer-input", ComposerInput).focus()
 
     @on(OptionList.OptionSelected, "#conv-options")
     async def _on_conversation_selected(self, event: OptionList.OptionSelected) -> None:
@@ -854,6 +949,23 @@ class TicoTuiApp(App[int]):
             return
         cid = opt_id.split("conv:", 1)[1]
         await self._load_conversation(cid)
+
+    @on(events.Click, "#transcript")
+    def _on_transcript_click(self, event: events.Click) -> None:
+        self.query_one("#composer-input", ComposerInput).focus()
+        event.stop()
+
+    @on(events.Click, "#composer-frame")
+    def _on_composer_frame_click(self, event: events.Click) -> None:
+        if getattr(event, "button", None) == 2:
+            return
+        self.query_one("#composer-input", ComposerInput).focus()
+        event.stop()
+
+    @on(events.Click, "#composer-caret")
+    def _on_composer_caret_click(self, event: events.Click) -> None:
+        self.query_one("#composer-input", ComposerInput).focus()
+        event.stop()
 
     async def _load_conversation(self, conv_id: str) -> None:
         try:
@@ -895,6 +1007,8 @@ class TicoTuiApp(App[int]):
         transcript.scroll_end(animate=False)
         self._populate_conv_options()
         self._refresh_status_bar()
+        with contextlib.suppress(Exception):
+            self.query_one("#composer-input", ComposerInput).focus()
 
     async def _stop_local_engine(self) -> None:
         try:
@@ -1099,6 +1213,11 @@ class TicoTuiApp(App[int]):
         error_msg: str | None = None
         cancel_wait: asyncio.Future[bool] | None = None
         resp: httpx.Response | None = None
+        pacer = PacedEmitter()
+        # md_stream.write is awaited from both the SSE loop and the pacing
+        # ticker, and interleaving two writes would corrupt the rendered
+        # Markdown mid-block.
+        paint_lock = asyncio.Lock()
 
         transcript = self.query_one("#transcript", VerticalScroll)
         md_stream = Markdown.get_stream(turn_widget.markdown_widget)
@@ -1148,13 +1267,44 @@ class TicoTuiApp(App[int]):
                         if ttft_s is None:
                             ttft_s = turn_widget.mark_first_token()
                         collected.append(tok)
-                        await md_stream.write(tok)
+                        # Painted in blocks rather than token by token: at the
+                        # few tokens per second a CPU-bound model produces, one
+                        # fragment per update reads as stuttering. See
+                        # cli/stream_pacing.py.
+                        ready = pacer.feed(tok)
+                        if ready:
+                            async with paint_lock:
+                                await md_stream.write(ready)
+                            transcript.scroll_end(animate=False)
+
+        async def _pace_ticker() -> None:
+            """Animate the held-block indicator and rescue a stalled buffer.
+
+            ``pacer.feed`` only runs when a token arrives, so a stream that goes
+            quiet would leave its last block invisible until the connection
+            closed. This also drives the dots: without them, the deliberate
+            wait between blocks is indistinguishable from a hang.
+            """
+            frame = 0
+            try:
+                while True:
+                    await asyncio.sleep(0.12)
+                    overdue = pacer.due()
+                    if overdue:
+                        async with paint_lock:
+                            await md_stream.write(overdue)
                         transcript.scroll_end(animate=False)
+                    turn_widget.set_pacing(pacer.holding, frame)
+                    frame += 1
+            except asyncio.CancelledError:
+                turn_widget.set_pacing(False)
+                raise
 
         try:
             # Corrida unica: toda a fase de rede (abrir a resposta E ler as
             # linhas) contra o pedido de cancelamento. Qualquer await da task
             # interna pode ser o que bloqueia, entao protegemos o conjunto.
+            pace_task = asyncio.ensure_future(_pace_ticker())
             net_task = asyncio.ensure_future(_consume())
             cancel_wait = asyncio.ensure_future(cancel_ev.wait())
             done, _ = await asyncio.wait(
@@ -1166,11 +1316,19 @@ class TicoTuiApp(App[int]):
             else:
                 net_task.result()
         except Exception as exc:
-            error_msg = str(exc)
+            error_msg = describe(exc)
             await md_stream.write(t("tui.error.connection", error=error_msg))
         finally:
             if cancel_wait is not None and not cancel_wait.done():
                 cancel_wait.cancel()
+            pace_task.cancel()
+            # The tail of a response only ever reaches the screen through
+            # flush(); without it the last partial block is silently dropped.
+            tail = pacer.flush()
+            if tail:
+                async with paint_lock:
+                    await md_stream.write(tail)
+            turn_widget.set_pacing(False)
             if resp is not None:
                 asyncio.create_task(resp.aclose())
             await md_stream.stop()

@@ -41,3 +41,4 @@ desktop/src-tauri/gen/schemas/
 Thumbs.db
 .vscode/
 .idea/
+desktop/.test-build/

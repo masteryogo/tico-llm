@@ -1,4 +1,4 @@
-import { Fragment, ReactNode, useState } from "react";
+import { Fragment, ReactNode, useEffect, useState } from "react";
 import { CheckIcon, CopyIcon } from "./icons";
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -352,12 +352,35 @@ function renderLinesWithBreaks(lines: string[], keyPrefix: string): ReactNode {
   ));
 }
 
+/**
+ * Animated dots shown while the pacer holds a block of text.
+ *
+ * The pause between blocks is deliberate, but a motionless screen cannot say
+ * so: without a moving indicator, a one-second wait is indistinguishable from
+ * a hang. Owning its own interval keeps the animation out of the chat's render
+ * path, so the transcript is not re-rendered three times a second.
+ */
+function HoldingDots() {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setFrame((f) => (f + 1) % 3), 220);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <span className="prose-holding" aria-hidden="true">
+      {"·".repeat(frame + 1)}
+    </span>
+  );
+}
+
 export function MarkdownProse({
   content,
   streaming,
+  holding = false,
 }: {
   content: string;
   streaming: boolean;
+  holding?: boolean;
 }) {
   if (!content) {
     return (
@@ -493,6 +516,7 @@ export function MarkdownProse({
             );
         }
       })}
+      {holding && <HoldingDots />}
     </div>
   );
 }

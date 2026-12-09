@@ -38,6 +38,7 @@ from tico_llm.cli.theme import (
 )
 from tico_llm.core.auth import read_token
 from tico_llm.core.config import RoutingMode, default_data_dir, load_settings
+from tico_llm.core.errors import describe
 
 
 def daemon_headers() -> dict[str, str]:
@@ -624,7 +625,7 @@ def execute_single_turn(
         state.history.pop()
         ctx.render_error(
             t("chat.connection_lost"),
-            str(exc),
+            describe(exc),
             details=[f"Endpoint: {state.url}"],
             fix="Verifique se `tico serve` continua em execucao.",
         )
@@ -778,7 +779,7 @@ def handle_slash_command(
             try:
                 cat = httpx.get(f"{state.url}/api/catalog", timeout=4.0).json()
             except Exception as exc:
-                ctx.render_error(t("chat.catalog_error"), str(exc))
+                ctx.render_error(t("chat.catalog_error"), describe(exc))
                 return True
             ctx.section(t("chat.models"))
             tbl = _light_table(
@@ -852,7 +853,7 @@ def handle_slash_command(
                 )
             )
         except Exception as exc:
-            ctx.render_error(t("chat.model_start_error"), str(exc))
+            ctx.render_error(t("chat.model_start_error"), describe(exc))
         return True
 
     if cmd == "/stop":
@@ -860,7 +861,7 @@ def handle_slash_command(
             httpx.post(f"{state.url}/api/local/stop", timeout=8.0)
             ctx.out.print(ctx.status_badge("ok", t("chat.engine_stopped")))
         except Exception as exc:
-            ctx.render_error(t("chat.stop_error"), str(exc))
+            ctx.render_error(t("chat.stop_error"), describe(exc))
         return True
 
     if cmd == "/rag":
@@ -877,7 +878,7 @@ def handle_slash_command(
             try:
                 docs = httpx.get(f"{state.url}/api/rag/documents", timeout=4.0).json()
             except Exception as exc:
-                ctx.render_error(t("chat.docs_error"), str(exc))
+                ctx.render_error(t("chat.docs_error"), describe(exc))
                 return True
             if not isinstance(docs, list):
                 ctx.render_error(
@@ -923,7 +924,7 @@ def handle_slash_command(
                     ctx.status_badge("ok", f"{count} arquivo(s) indexado(s) e RAG ativado!")
                 )
             except Exception as exc:
-                ctx.render_error(t("chat.rag_error"), str(exc))
+                ctx.render_error(t("chat.rag_error"), describe(exc))
             return True
 
         state.use_rag = not state.use_rag
@@ -948,14 +949,14 @@ def handle_slash_command(
             state.history.clear()
             ctx.out.print(ctx.status_badge("ok", f"Nova conversa iniciada: {conv['title']}"))
         except Exception as exc:
-            ctx.render_error(t("chat.conv_create_error"), str(exc))
+            ctx.render_error(t("chat.conv_create_error"), describe(exc))
         return True
 
     if cmd == "/history":
         try:
             convs = httpx.get(f"{state.url}/api/conversations", timeout=4.0).json()
         except Exception as exc:
-            ctx.render_error(t("chat.history_error"), str(exc))
+            ctx.render_error(t("chat.history_error"), describe(exc))
             return True
         if not isinstance(convs, list):
             ctx.render_error(
@@ -1009,7 +1010,9 @@ def handle_slash_command(
                 ctx.status_badge("ok", t("chat.conv_resumed", count=len(state.history)))
             )
         except Exception as exc:
-            ctx.render_error(t("chat.conv_load_error"), str(exc), fix="Rode `/history` primeiro.")
+            ctx.render_error(
+                t("chat.conv_load_error"), describe(exc), fix="Rode `/history` primeiro."
+            )
         return True
 
     ctx.render_warning(t("chat.unknown_command", cmd=cmd), fix=t("chat.help_hint"))

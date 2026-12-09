@@ -239,7 +239,7 @@ def detect_active_trigger(text: str, cursor_offset: int | None = None) -> Trigge
 def suggest_completions(
     trigger: TriggerMatch,
     scanner: WorkspaceFileScanner,
-    limit: int = 8,
+    limit: int | None = 8,
 ) -> list[CompletionCandidate]:
     """Return top ranked `/` or `@file` completion items for the floating popup."""
     if trigger.kind == "slash":
@@ -252,6 +252,8 @@ def suggest_completions(
                 if sc is not None:
                     scored.append((sc, item))
             scored.sort(key=lambda pair: pair[0], reverse=True)
+            if limit is None:
+                return [item for _, item in scored]
             return [item for _, item in scored[:limit]]
 
         q = trigger.query
@@ -262,9 +264,12 @@ def suggest_completions(
             if sc is not None:
                 scored.append((sc, item))
         scored.sort(key=lambda pair: pair[0], reverse=True)
+        if limit is None:
+            return [item for _, item in scored]
         return [item for _, item in scored[:limit]]
 
     # `@file` completion
+    effective_limit = limit if limit is not None else 8
     files = scanner.list_files()
     scored_files: list[tuple[int, str]] = []
     for rel_path in files:
@@ -274,7 +279,7 @@ def suggest_completions(
     scored_files.sort(key=lambda pair: (-pair[0], pair[1]))
 
     results: list[CompletionCandidate] = []
-    for _, rel_path in scored_files[:limit]:
+    for _, rel_path in scored_files[:effective_limit]:
         parent = str(Path(rel_path).parent).replace("\\", "/")
         desc = parent if parent != "." else t("tui.project_root")
         results.append(

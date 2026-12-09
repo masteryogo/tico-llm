@@ -79,6 +79,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      # The pacer decides what the user sees of a slow stream, and it is a port
+      # of tico_llm/cli/stream_pacing.py: the two must not drift apart.
+      - run: npm test
       - run: npm run build
 
   rust:

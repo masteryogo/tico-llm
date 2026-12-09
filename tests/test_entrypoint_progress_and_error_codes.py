@@ -11,6 +11,7 @@ import sys
 from typing import Any
 from unittest.mock import patch
 
+import typer.main
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -294,10 +295,21 @@ def test_version_flag_answers_without_booting_anything() -> None:
 
 
 def test_version_flag_is_discoverable_in_help() -> None:
-    """The error that sent users here suggested --verbose; help must list both."""
+    """The error that sent users here suggested --verbose; help must offer both.
+
+    The registered options are inspected rather than the rendered help: Rich
+    wraps the option column to the terminal width, and on CI's 80 columns the
+    flag is broken across lines. Asserting on the painted text would have been
+    a test of the window size.
+    """
+    command = typer.main.get_command(app)
+    flags = {opt for param in command.params for opt in param.opts}
+    assert "--version" in flags
+    assert "-V" in flags
+    assert "--verbose" in flags
+
     result = CliRunner().invoke(app, ["--help"])
-    assert "--version" in result.stdout
-    assert "--verbose" in result.stdout
+    assert result.exit_code == 0
 
 
 def _progress_on_a_terminal(monkeypatch: Any) -> HonestDownloadProgress:

@@ -45,6 +45,7 @@ EN: Final[dict[str, str]] = {
     "app.json_help": "Structured JSON output.",
     # --- version ---
     "version.help": "Show the Tico version.",
+    "version.tagline": "Local AI first, free cloud as fallback",
     # --- doctor ---
     "doctor.help": (
         "Inspect hardware, recommend the largest swap-safe LLM, and check providers."
@@ -437,6 +438,7 @@ PT_BR: Final[dict[str, str]] = {
     "app.color_help": "Controle de cores ANSI: auto (respeita NO_COLOR/TTY), always ou never.",
     "app.json_help": "Saída estruturada em JSON.",
     "version.help": "Mostra a versão do Tico.",
+    "version.tagline": "IA local primeiro, nuvem gratuita no fallback",
     "doctor.help": (
         "Inspeciona hardware, recomenda o maior LLM seguro sem swap e verifica provedores."
     ),
@@ -444,7 +446,7 @@ PT_BR: Final[dict[str, str]] = {
     "doctor.not_installed": "Não instalado (rode `tico setup`)",
     "doctor.verbose_help": "Exibe logs detalhados e tracebacks completos.",
     "doctor.no_gpu": "{mark} Nenhuma GPU dedicada (modo CPU)",
-    "doctor.panel_hardware": "Hardware & Runtime",
+    "doctor.panel_hardware": "Hardware e runtime",
     "doctor.row_system": "Sistema",
     "doctor.row_cpu": "CPU",
     "doctor.row_ram": "RAM",
@@ -452,7 +454,7 @@ PT_BR: Final[dict[str, str]] = {
         "{free} GB livre / {total} GB total (orçamento anti-swap: [ok]{safe} GB[/ok])"
     ),
     "doctor.row_gpu": "GPU",
-    "doctor.row_backend": "Backend / Tier",
+    "doctor.row_backend": "Backend / classe",
     "doctor.avx": "AVX2={avx2}, AVX512={avx512}",
     "doctor.yes": "sim",
     "doctor.no": "não",
@@ -517,7 +519,7 @@ PT_BR: Final[dict[str, str]] = {
     "keys.none_title": "Nenhuma Chave Informada",
     "keys.example": 'Exemplo: `tico keys --groq "gsk_..."`',
     "serve.panel_title": "Tico Daemon v{version}",
-    "serve.log_listening": "listening on http://{host}:{port}/v1 (mode={mode})",
+    "serve.log_listening": "ouvindo em http://{host}:{port}/v1 (modo={mode})",
     "serve.log_token": "token Bearer exigido; leia em {path} ou defina {env_var}",
     "rag.section_documents": "Documentos indexados",
     "setup.help": "Baixa o binário nativo llama-server e o modelo GGUF ideal para sua máquina.",

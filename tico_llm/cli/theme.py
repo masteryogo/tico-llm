@@ -15,6 +15,7 @@ import atexit
 import contextlib
 import os
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import IO, Any, Literal
@@ -521,6 +522,11 @@ def cursor_guard(ctx: CLIContext) -> Iterator[None]:
             atexit.unregister(_restore)
 
 
+#: Seconds between progress lines when there is no terminal to animate.
+#: Short enough to prove the download lives, long enough not to spam a log.
+_PLAIN_REPORT_SECONDS = 5.0
+
+
 class HonestDownloadProgress:
     """Spinner while size is unknown; upgrades to bar + ETA only with a real denominator."""
 
@@ -556,13 +562,36 @@ class HonestDownloadProgress:
         if self._progress is None:
             self.ctx.log_line("download", f"Iniciando: {label}")
             logged_complete = False
+            last_report = 0.0
 
             def _plain_cb(done: int, total: int) -> None:
-                nonlocal logged_complete
-                if total > 0 and done >= total and not logged_complete:
-                    logged_complete = True
-                    mb = total / (1024 * 1024)
-                    self.ctx.log_line("download", f"Concluido: {label} ({mb:.1f} MB)")
+                """Report periodically, not just at the edges.
+
+                Without a terminal there is no bar to animate, and a multi-GB
+                download that prints only "Iniciando" and "Concluido" is
+                indistinguishable from one that hung. A line every few seconds
+                is the only evidence the user gets that bytes are moving.
+                """
+                nonlocal logged_complete, last_report
+                now = time.monotonic()
+                if total > 0 and done >= total:
+                    if not logged_complete:
+                        logged_complete = True
+                        self.ctx.log_line(
+                            "download", f"Concluido: {label} ({total / 1e9:.2f} GB)"
+                        )
+                    return
+                if now - last_report < _PLAIN_REPORT_SECONDS:
+                    return
+                last_report = now
+                if total > 0:
+                    pct = 100.0 * done / total
+                    self.ctx.log_line(
+                        "download",
+                        f"{label}: {pct:.0f}% ({done / 1e9:.2f} de {total / 1e9:.2f} GB)",
+                    )
+                else:
+                    self.ctx.log_line("download", f"{label}: {done / 1e9:.2f} GB ate agora")
 
             return None, _plain_cb
 
@@ -572,6 +601,13 @@ class HonestDownloadProgress:
             assert self._progress is not None
             if total > 0:
                 self._progress.update(task_id, total=total, completed=done)
+            else:
+                # No content-length: keep the bar indeterminate - a percentage
+                # here would be invented - but still advance `completed`, so
+                # the DownloadColumn counts real bytes. Updating nothing at all
+                # froze the display at zero for the whole download, which reads
+                # as a hang and is what made people kill `tico setup`.
+                self._progress.update(task_id, completed=done)
 
         return task_id, _rich_cb
 

@@ -1,0 +1,46 @@
+# release.yml publishes with `releaseDraft: true`, so a tagged build lands as a
+# draft for a human to review. A draft is never "Latest", and publishing it from
+# the UI only claims that title when the "Set as the latest release" box is
+# ticked - easy to miss, and v0.3.2 shipped without it while v0.3.1 kept the
+# label for a day.
+#
+# That is not cosmetic: /releases/latest is what install scripts, badges and
+# updaters resolve, so the previous version keeps being served.
+#
+# This runs the moment a release is actually published and claims the title for
+# it. Editing a release emits `edited`, not `published`, so this cannot retrigger
+# itself.
+name: Mark published release as latest
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  make-latest:
+    name: Claim the latest title
+    runs-on: ubuntu-latest
+    # A release candidate must never displace a stable release: users and
+    # updaters following /releases/latest would be pulled onto a prerelease.
+    if: github.event.release.prerelease == false
+    steps:
+      - name: Set make_latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -f make_latest=true > /dev/null
+
+          # make_latest is write-only, so the only way to confirm is to ask who
+          # the latest is and compare.
+          actual="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          if [ "$actual" != "$TAG" ]; then
+            echo "::error::expected $TAG to be latest, but it is $actual"
+            exit 1
+          fi
+          echo "$TAG is now the latest release."

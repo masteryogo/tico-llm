@@ -290,7 +290,7 @@ dentro de uma caixa, mas marcada na margem (`▌`). O composer fica fixo no
 rodapé e se apaga ao enviar, então o transcript guarda uma linha por turno:
 
 ```text
-Tico v0.3.2 • /help para comandos
+Tico v0.3.3 • /help para comandos
 
 ❯ o que é quantização q4?
 

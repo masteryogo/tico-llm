@@ -1,6 +1,6 @@
 [package]
 name = "tico-desktop"
-version = "0.3.2"
+version = "0.3.3"
 description = "Tico lightweight Tauri v2 desktop client"
 edition = "2021"
 

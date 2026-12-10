@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-10
+
+### Fixed
+
+- **The app icon still said POCKETLLM.** The Dock, the taskbar, the installer
+  and the release page were all advertising a product that no longer exists.
+  The name went first; the second problem was scale, and that one is
+  measurable. The mark took 34% of the side and 10% of the area, with 33% of
+  empty margin above it alone - on a 32px icon that leaves 11 pixels of mark.
+  It was a poster, not an icon: text and tagline are illegible at any real
+  size, because 512px is the source file and not what anyone sees. Without the
+  text the same mark grows to 72% of the side at 512 and 128px, and 69% at
+  32px. The geometry was extracted from `tico-logo.png` pixel by pixel rather
+  than redrawn by hand, so the mark stays the mark and not a memory of it.
+
+- **The wordmark in the title bar picked one theme and was wrong in the
+  other.** It was a fixed cyan PNG, left over from the previous palette.
+  Repainting it would not have helped: the accent is not one colour but two -
+  `#0f766e` on light and `#2dd4bf` on dark, deliberately opposite extremes of
+  luminance so each contrasts with its own background. A fixed-colour file can
+  only be one of them. The defect was not "the colour is wrong", it was "the
+  colour is fixed". It is now inline SVG using `currentColor` against
+  `var(--accent)`, measured in the browser at 5.47:1 on white and 9.18:1 on
+  the dark canvas, against the 3:1 WCAG asks of a graphical element.
+
+- **A release's installers could land split across two drafts.** All three
+  runners called `tauri-action` with the same `tagName`, and the action does
+  "find the release for this tag, or create it" - between finding and creating
+  there is a window. On 0.3.2 two runners looked before either had created, so
+  both created, and the seven installers split across two drafts that nothing
+  would ever join. `create-release` now creates once and exports the id; the
+  matrix only attaches. The release also stops being a draft someone has to
+  remember to publish - but only after the whole matrix finishes, because a
+  release published earlier is a download page that lies.
+
+- **A published release could leave the previous one labelled Latest.** That
+  label is not cosmetic: `/releases/latest` is what install scripts, badges and
+  updaters resolve, so the older version keeps being served. `publish-release`
+  now sets `make_latest` explicitly, and a separate workflow claims the label
+  for any release published by hand. Release candidates are excluded from both,
+  so an `rc` never displaces a stable version.
+
+### Changed
+
+- **The documentation became three texts with declared audiences.** The README
+  alone served two readers badly: someone who only wants to use Tico tripped
+  over GGUF, quantisation and VRAM with nothing explaining the terms, while
+  someone about to touch the code could not find the reasoning behind decisions
+  that look strange from outside. `docs/` now holds a user guide, a technical
+  reference and an architecture document, each in English and Brazilian
+  Portuguese, and the README points at them.
+
+  The user guide was written against a genuinely clean machine: the local
+  install, the `.venv` and all of `~/.tico` were removed and Tico reinstalled
+  from PyPI, so the `tico doctor` output shown there is what the tool really
+  prints before any setup, not an invented example.
+
+  Work plans (`plano-*.md` and `design/`) stay out through `.gitignore`. They
+  produced the code and would age into lies the moment it moved on - the rule
+  applies to the draft, not to the folder.
+
+- `uv.lock` is now tracked. `check_version_sync.py` counts it among the files
+  that must carry the same version, and CONTRIBUTING says to bump them
+  together; outside version control neither held, and dependency resolution
+  drifted silently between machines.
+
 ## [0.3.2] - 2026-12-09
 
 ### Changed
@@ -357,6 +423,7 @@ First public release.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
 
+[0.3.3]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.3
 [0.3.2]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.2
 [0.3.1]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.1
 [0.3.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.0

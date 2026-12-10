@@ -285,7 +285,7 @@ margin (`▌`) rather than boxed, the composer is pinned to the footer, and the
 transcript keeps one line per turn.
 
 ```text
-Tico v0.3.2 • /help for commands
+Tico v0.3.3 • /help for commands
 
 ❯ what is q4 quantization?
 

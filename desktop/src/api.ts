@@ -92,6 +92,59 @@ export interface PublicConfig {
   groq_model: string;
   gemini_model: string;
   openrouter_model: string;
+  tools_enabled: boolean;
+  tool_fs_roots: string | null;
+  tool_max_iterations: number;
+  tool_overrides: Record<string, "allow" | "ask" | "deny">;
+  mcp_servers: McpServerView[];
+}
+
+export interface McpServerView {
+  name: string;
+  command: string;
+  args: string[];
+  enabled: boolean;
+  /** Only the keys of the server's env are exposed; values never leave the daemon. */
+  env_keys: string[];
+}
+
+export interface ToolStep {
+  tool: string;
+  arguments_keys: string[];
+  access: "read" | "write" | "exec";
+  permission: "allow" | "ask" | "deny";
+  executed: boolean;
+  reason: string;
+  is_error: boolean;
+  content_preview: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  raw_name: string;
+  provider: string;
+  description: string;
+  access: "read" | "write" | "exec";
+  /** What happens when the model calls it: the override if set, else the default for its access. */
+  permission: "allow" | "ask" | "deny";
+  overridden: boolean;
+}
+
+export interface ToolsListing {
+  enabled: boolean;
+  tools: ToolInfo[];
+  /** The saved per-tool choices; the whole map must be sent back on a change. */
+  overrides: Record<string, "allow" | "ask" | "deny">;
+  /** Providers that failed to list their tools, by provider name. */
+  errors: Record<string, string>;
+}
+
+export interface ToolApproval {
+  id: string;
+  tool: string;
+  access: "read" | "write" | "exec";
+  reason: string;
+  arguments_keys: string[];
 }
 
 export interface DaemonStatus {
@@ -133,6 +186,7 @@ export interface ChatMessage {
   fallback_used?: boolean;
   latency_ms?: number | null;
   rag_sources?: RetrievedChunk[];
+  tool_steps?: ToolStep[];
 }
 
 export interface DocumentRecord {
@@ -242,6 +296,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  getTools: () => jsonFetch<ToolsListing>("/api/tools"),
+  resolveToolApproval: (id: string, approved: boolean) =>
+    jsonFetch<{ approval_id: string; approved: boolean }>(
+      `/v1/tool_approvals/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+    ),
   listConversations: () => jsonFetch<Conversation[]>("/api/conversations"),
   createConversation: (title = "Nova conversa") =>
     jsonFetch<Conversation>("/api/conversations", {
@@ -293,6 +353,10 @@ export async function streamChat(
     use_rag: boolean;
     conversation_id: string | null;
     model?: string;
+    /** Run the server-side tool loop (requires tools_enabled in config). */
+    use_tools?: boolean;
+    /** Ask for interactive approval of write/exec tools instead of denying. */
+    interactive?: boolean;
   },
   callbacks: {
     onMeta: (meta: StreamMeta) => void;
@@ -304,6 +368,10 @@ export async function streamChat(
     onToken: (token: string) => void;
     /** True while a block is being held, so the caller can show a `...`. */
     onHolding?: (holding: boolean) => void;
+    /** A tool call happened (streaming tool loop). */
+    onToolStep?: (step: ToolStep) => void;
+    /** A write/exec tool is waiting for the user to allow or deny it. */
+    onToolApproval?: (approval: ToolApproval) => void;
   }
 ): Promise<void> {
   const resp = await fetch(`${daemonUrl}/v1/chat/completions`, {
@@ -316,6 +384,8 @@ export async function streamChat(
       use_rag: params.use_rag,
       conversation_id: params.conversation_id,
       stream: true,
+      use_tools: params.use_tools ?? false,
+      interactive: params.interactive ?? false,
     }),
   });
 
@@ -365,6 +435,14 @@ export async function streamChat(
         if (raw === "[DONE]") return;
         try {
           const parsed = JSON.parse(raw);
+          if (parsed.tico_tool_step) {
+            callbacks.onToolStep?.(parsed.tico_tool_step as ToolStep);
+            continue;
+          }
+          if (parsed.tico_tool_approval) {
+            callbacks.onToolApproval?.(parsed.tico_tool_approval as ToolApproval);
+            continue;
+          }
           if (parsed.tico || parsed.rag_sources) {
             callbacks.onMeta({
               provider: parsed.tico?.provider ?? baseMeta.provider,

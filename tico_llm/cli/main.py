@@ -58,6 +58,10 @@ from tico_llm.core.service import (
     uninstall as uninstall_service,
 )
 from tico_llm.core.storage import PocketStorage
+from tico_llm.tools.devdocs import download_db_json, index_docset, load_db_json
+from tico_llm.tools.native import build_native_provider
+from tico_llm.tools.policy import classify, parse_fs_roots
+from tico_llm.tools.registry import build_registry
 
 #: Where the daemon listens unless --url says otherwise. Shared so that
 #: bare `tico` and `tico chat` cannot drift apart.
@@ -85,6 +89,13 @@ service_app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 app.add_typer(service_app, name="service")
+
+tools_app = typer.Typer(
+    help=t("tools.group_help"),
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+)
+app.add_typer(tools_app, name="tools")
 
 
 def _get_ctx(
@@ -984,6 +995,109 @@ def rag_search(
         ui.out.print(ui.flow_block(body, marker=f"#{idx}", marker_style="accent"))
         ui.meta_line([hit.method, f"score={hit.score}"], indent=4)
         ui.out.print()
+
+
+@tools_app.command("list", help=t("tools.list_help"))
+def tools_list(
+    ctx: typer.Context,
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """List the native + MCP tools the model can currently call."""
+    ui = _get_ctx(ctx, json_output=json_out)
+    settings = load_settings()
+    storage = PocketStorage(settings.db_path)
+    rag = LocalRAGEngine(storage)
+    registry = build_registry(
+        settings,
+        extra_providers=[build_native_provider(rag, parse_fs_roots(settings.tool_fs_roots))],
+    )
+
+    async def _run() -> list[dict[str, Any]]:
+        await registry.load()
+        rows = [
+            {
+                "name": spec.name,
+                "provider": spec.provider,
+                "access": classify(spec),
+                "description": spec.description,
+            }
+            for spec in registry.specs()
+        ]
+        await registry.aclose()
+        return rows
+
+    rows = asyncio.run(_run())
+
+    if json_out:
+        _emit_json({"tools": rows, "errors": registry.errors})
+        return
+
+    if not settings.tools_enabled:
+        ui.out.print(ui.status_badge("warn", t("tools.disabled_note")))
+    if not rows:
+        ui.out.print(ui.status_badge("info", t("tools.none")))
+    else:
+        ui.section(t("tools.list_header", count=len(rows)))
+        for row in rows:
+            line = Text.from_markup(
+                f"[strong]{row['name']}[/strong] [muted]({row['access']})[/muted]"
+            )
+            if row["description"]:
+                line.append(chr(10) + row["description"][:160])
+            ui.out.print(ui.flow_block(line, marker=row["access"][:1].upper()))
+    if registry.errors:
+        ui.out.print()
+        ui.section(t("tools.errors_header"))
+        for name, err in registry.errors.items():
+            ui.out.print(ui.status_badge("error", f"{name}: {err}"))
+
+
+@tools_app.command("index-docs", help=t("tools.index_help"))
+def tools_index_docs(
+    ctx: typer.Context,
+    path: Path = typer.Argument(..., help=t("tools.path_arg_help")),
+    slug: str = typer.Option(..., "--slug", help=t("tools.slug_help")),
+    fetch: bool = typer.Option(False, "--fetch", help=t("tools.fetch_help")),
+) -> None:
+    """Index a DevDocs db.json into the offline docs search (reuses the RAG index)."""
+    ui = _get_ctx(ctx)
+    target = path.expanduser().resolve()
+
+    if fetch:
+        try:
+            written = download_db_json(slug, target)
+        except Exception as exc:
+            if ui.verbose:
+                raise
+            ui.render_error(t("tools.fetch_failed", slug=slug), str(exc))
+            raise typer.Exit(EXIT_RUNTIME) from None
+        ui.out.print(ui.status_badge("ok", t("tools.fetched", bytes=written, slug=slug)))
+
+    if not target.is_file():
+        ui.render_error(
+            t("tools.path_not_found_title"),
+            t("rag.locate_failed", path=target),
+            fix=t("rag.check_path_fix"),
+        )
+        raise typer.Exit(EXIT_NOT_FOUND)
+
+    settings = load_settings()
+    storage = PocketStorage(settings.db_path)
+    rag = LocalRAGEngine(storage)
+
+    async def _run() -> int:
+        db = load_db_json(target)
+        return await index_docset(rag, slug, db)
+
+    try:
+        count = asyncio.run(_run())
+    except Exception as exc:
+        if ui.verbose:
+            raise
+        ui.render_error(t("tools.path_not_found_title"), str(exc))
+        raise typer.Exit(EXIT_RUNTIME) from None
+
+    ui.out.print(ui.status_badge("ok", t("tools.indexed_docset", count=count, slug=slug)))
 
 
 if __name__ == "__main__":

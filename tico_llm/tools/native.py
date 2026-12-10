@@ -1,0 +1,366 @@
+"""In-process tools Tico offers without any external MCP server.
+
+These implement the same :class:`ToolProvider` protocol as the MCP host, so the
+registry and loop treat them identically: ``rag_search`` over the user's ingested
+documents, ``search_docs`` over offline DevDocs, and -- only when the operator
+has configured ``tool_fs_roots`` -- ``read_file`` and ``list_directory`` confined
+to those roots.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk
+from tico_llm.tools.base import ToolResult, ToolSpec, namespaced
+from tico_llm.tools.devdocs import docset_matches, is_devdocs_source
+
+Handler = Callable[[dict[str, Any]], Awaitable[ToolResult]]
+
+
+async def _retrieve_filtered(
+    rag: LocalRAGEngine,
+    query: str,
+    top_k: int,
+    keep: Callable[[str], bool],
+    pool: int | None = None,
+) -> list[RetrievedChunk]:
+    """Retrieve, then keep only chunks whose source passes ``keep``.
+
+    The filter runs after ranking, so ``pool`` (how many candidates to rank
+    before filtering) must be large when ``keep`` is selective: with many
+    docsets indexed, the right page can sit well below the top 20 overall.
+    """
+    hits = await rag.retrieve(query, top_k=pool or max(top_k * 4, top_k))
+    return [h for h in hits if keep(h.source)][:top_k]
+
+
+#: Words that carry no meaning in a documentation query. The retrieval ORs every
+#: term, so "difference between merge and join" would otherwise rank pages on
+#: "between" and "and" alongside the ones about merge and join.
+_DOC_STOPWORDS = frozenset(
+    "a an and are as at be between by can do does for from how in is it of on or "
+    "the to versus vs what when which with work works difference differences".split()
+)
+
+_WORD = re.compile(r"[a-z0-9_]+")
+
+
+def _doc_terms(query: str) -> list[str]:
+    """Meaningful, lower-cased terms of a documentation query, in order."""
+    seen: set[str] = set()
+    terms: list[str] = []
+    for word in _WORD.findall(query.lower()):
+        if len(word) < 2 or word in _DOC_STOPWORDS or word in seen:
+            continue
+        seen.add(word)
+        terms.append(word)
+    return terms
+
+
+#: Pages returned per search and the size of each excerpt. More pages with less
+#: text each: together about what five full chunks used to cost, but with more
+#: chances that the right page is among them.
+_DOC_RESULTS = 8
+_DOC_EXCERPT_CHARS = 500
+
+
+def _excerpt(content: str, terms: list[str], width: int = _DOC_EXCERPT_CHARS) -> str:
+    """A ``width``-char slice of ``content`` around the first query term.
+
+    A chunk is up to 900 chars and the match may sit at its end, so cutting the
+    start would often drop exactly the sentence that was asked about.
+    """
+    text = content.strip()
+    if len(text) <= width:
+        return text
+    lowered = text.lower()
+    found = [i for i in (lowered.find(t) for t in terms) if i >= 0]
+    start = max(0, min(found) - width // 4) if found else 0
+    start = min(start, len(text) - width)
+    if start > 0:
+        # Begin on a word boundary rather than mid-word.
+        space = text.find(" ", start)
+        start = space + 1 if 0 <= space < start + 40 else start
+    end = start + width
+    piece = text[start:end]
+    if end < len(text):
+        cut = piece.rfind(" ")
+        piece = piece[: cut if cut > width // 2 else len(piece)]
+    return ("…" if start > 0 else "") + piece.strip() + ("…" if end < len(text) else "")
+
+
+def _rank_doc_pages(hits: list[RetrievedChunk], terms: list[str]) -> list[RetrievedChunk]:
+    """One hit per page, pages whose name contains the query terms first.
+
+    BM25 sees only a page's text, so a page *about* ``DataFrame.join`` can lose
+    to one that merely repeats the word. The page name is a strong signal in
+    API docs; ties keep the retriever's order.
+    """
+    best: dict[str, RetrievedChunk] = {}
+    for hit in hits:
+        best.setdefault(hit.source, hit)
+    pages = list(best.values())
+
+    def title_overlap(hit: RetrievedChunk) -> int:
+        words = set(_WORD.findall(hit.title.lower()))
+        return sum(1 for t in terms if t in words)
+
+    return sorted(pages, key=lambda h: -title_overlap(h))
+
+
+@dataclass
+class NativeTool:
+    """One in-process tool: a name, its JSON-Schema input, and a handler."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    handler: Handler
+
+
+class NativeProvider:
+    """Serves a fixed set of :class:`NativeTool` under one namespace."""
+
+    def __init__(self, name: str, tools: list[NativeTool]) -> None:
+        self._name = name
+        self._tools = {t.name: t for t in tools}
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    async def list_tools(self) -> list[ToolSpec]:
+        return [
+            ToolSpec(
+                name=namespaced(self._name, t.name),
+                provider=self._name,
+                raw_name=t.name,
+                description=t.description,
+                input_schema=t.input_schema,
+            )
+            for t in self._tools.values()
+        ]
+
+    async def call_tool(self, spec: ToolSpec, arguments: dict[str, Any]) -> ToolResult:
+        tool = self._tools.get(spec.raw_name)
+        if tool is None:
+            return ToolResult(content=f"Unknown native tool: {spec.raw_name}", is_error=True)
+        return await tool.handler(arguments)
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _rag_search_tool(rag: LocalRAGEngine) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return ToolResult(content="rag_search needs a 'query'.", is_error=True)
+        top_k = int(args.get("top_k", 5) or 5)
+        top_k = max(1, min(top_k, 20))
+        # The user's own documents only — exclude indexed DevDocs sets.
+        hits = await _retrieve_filtered(
+            rag, query, top_k, keep=lambda s: not is_devdocs_source(s)
+        )
+        if not hits:
+            return ToolResult(content="No matching passages in the local documents.")
+        blocks = [
+            f"[{i}] {h.title} (source: {h.source}, excerpt {h.chunk_index + 1})\n{h.content}"
+            for i, h in enumerate(hits, start=1)
+        ]
+        return ToolResult(content="\n\n---\n\n".join(blocks))
+
+    return NativeTool(
+        name="rag_search",
+        description=(
+            "Search the user's own ingested local documents for passages relevant "
+            "to a query. Returns excerpts with their source."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to look for."},
+                "top_k": {
+                    "type": "integer",
+                    "description": "How many passages to return (1-20).",
+                    "default": 5,
+                },
+            },
+            "required": ["query"],
+        },
+        handler=handler,
+    )
+
+
+def _search_docs_tool(rag: LocalRAGEngine) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return ToolResult(content="search_docs needs a 'query'.", is_error=True)
+        docset = args.get("docset")
+        docset = str(docset).strip() if docset else None
+
+        def keep(source: str) -> bool:
+            if not is_devdocs_source(source):
+                return False
+            return docset is None or docset_matches(source, docset)
+
+        terms = _doc_terms(query)
+        candidates = await _retrieve_filtered(
+            rag, " ".join(terms) or query, top_k=40, keep=keep, pool=100
+        )
+        hits = _rank_doc_pages(candidates, terms)[:_DOC_RESULTS]
+        if not hits:
+            scope = f" for docset {docset!r}" if docset else ""
+            return ToolResult(
+                content=(
+                    f"No documentation matches{scope}. If you expected results, the "
+                    "DevDocs set may not be indexed yet."
+                )
+            )
+        blocks = [
+            f"[{i}] {h.title}\n{_excerpt(h.content, terms)}"
+            for i, h in enumerate(hits, start=1)
+        ]
+        return ToolResult(content="\n\n---\n\n".join(blocks))
+
+    return NativeTool(
+        name="search_docs",
+        description=(
+            "Search offline language/framework documentation (DevDocs) for an API, "
+            "function, or concept."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "The symbol or topic."},
+                "docset": {
+                    "type": "string",
+                    "description": (
+                        "Optional: restrict to one library's docs, by name without "
+                        "version, e.g. 'pandas', 'numpy', 'pytorch', 'scikit_learn', "
+                        "'react', 'typescript'. Omit it when unsure which library "
+                        "the answer lives in."
+                    ),
+                },
+            },
+            "required": ["query"],
+        },
+        handler=handler,
+    )
+
+
+#: Hard caps so a single tool result never floods the model's context window.
+_MAX_FILE_CHARS = 20_000
+_MAX_DIR_ENTRIES = 200
+
+
+def _resolve_within(raw: str, roots: list[Path]) -> tuple[Path | None, str | None]:
+    """Resolve ``raw`` and confirm it sits inside one of ``roots``.
+
+    Returns ``(path, None)`` when allowed, or ``(None, message)`` when the path
+    is unreadable or escapes every root. This is defence in depth: the policy
+    engine already denies out-of-root paths, but a native tool must never touch
+    anything outside its sandbox even if it is ever reached another way.
+    """
+    try:
+        resolved = Path(raw).expanduser().resolve()
+    except OSError as exc:
+        return None, f"invalid path {raw!r}: {exc}"
+    inside = any(resolved == r or resolved.is_relative_to(r) for r in roots)
+    if not inside:
+        return None, f"path {raw!r} is outside the allowed roots"
+    return resolved, None
+
+
+def _read_file_tool(roots: list[Path]) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        raw = str(args.get("path", "")).strip()
+        if not raw:
+            return ToolResult(content="read_file needs a 'path'.", is_error=True)
+        resolved, err = _resolve_within(raw, roots)
+        if err is not None or resolved is None:
+            return ToolResult(content=err or "unresolved path", is_error=True)
+        if not resolved.is_file():
+            return ToolResult(content=f"Not a file: {raw}", is_error=True)
+        try:
+            text = resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return ToolResult(content=f"Could not read {raw}: {exc}", is_error=True)
+        if len(text) > _MAX_FILE_CHARS:
+            text = text[:_MAX_FILE_CHARS] + f"\n\n[... truncated at {_MAX_FILE_CHARS} chars]"
+        return ToolResult(content=text)
+
+    return NativeTool(
+        name="read_file",
+        description=(
+            "Read a UTF-8 text file from an allowed directory and return its "
+            "contents. Confined to the operator's configured roots."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to the file to read."}
+            },
+            "required": ["path"],
+        },
+        handler=handler,
+    )
+
+
+def _list_directory_tool(roots: list[Path]) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        raw = str(args.get("path", "")).strip()
+        if not raw:
+            return ToolResult(content="list_directory needs a 'path'.", is_error=True)
+        resolved, err = _resolve_within(raw, roots)
+        if err is not None or resolved is None:
+            return ToolResult(content=err or "unresolved path", is_error=True)
+        if not resolved.is_dir():
+            return ToolResult(content=f"Not a directory: {raw}", is_error=True)
+        try:
+            entries = sorted(resolved.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
+        except OSError as exc:
+            return ToolResult(content=f"Could not list {raw}: {exc}", is_error=True)
+        lines = [f"{e.name}/" if e.is_dir() else e.name for e in entries[:_MAX_DIR_ENTRIES]]
+        if len(entries) > _MAX_DIR_ENTRIES:
+            lines.append(f"[... {len(entries) - _MAX_DIR_ENTRIES} more entries]")
+        return ToolResult(content="\n".join(lines) if lines else "(empty directory)")
+
+    return NativeTool(
+        name="list_directory",
+        description=(
+            "List the entries of a directory inside an allowed root. Directories "
+            "are shown with a trailing slash."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to the directory."}
+            },
+            "required": ["path"],
+        },
+        handler=handler,
+    )
+
+
+def build_native_provider(
+    rag: LocalRAGEngine, fs_roots: list[Path] | None = None
+) -> NativeProvider:
+    """Build the built-in 'tico' provider.
+
+    Always offers ``rag_search`` and ``search_docs``. When ``fs_roots`` is set it
+    also offers ``read_file`` and ``list_directory``, each confined to those
+    roots. With no roots there is no filesystem access at all -- the safe default.
+    """
+    tools = [_rag_search_tool(rag), _search_docs_tool(rag)]
+    roots = list(fs_roots or [])
+    if roots:
+        tools.append(_read_file_tool(roots))
+        tools.append(_list_directory_tool(roots))
+    return NativeProvider("tico", tools)

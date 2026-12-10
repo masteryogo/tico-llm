@@ -36,7 +36,12 @@ from tico_llm.cli.tui_completer import (
     resolve_at_mentions,
     suggest_completions,
 )
-from tico_llm.cli.tui_modals import HelpModal, ModelPickerModal, build_model_choices
+from tico_llm.cli.tui_modals import (
+    HelpModal,
+    ModelPickerModal,
+    ToolApprovalModal,
+    build_model_choices,
+)
 from tico_llm.core.config import RoutingMode
 from tico_llm.core.errors import describe
 
@@ -1201,6 +1206,11 @@ class TicoTuiApp(App[int]):
             "mode": self.routing_mode,
             "use_rag": self.use_rag,
             "stream": True,
+            # Harmless when the daemon has tools disabled: it ignores use_tools
+            # and streams a normal completion. When enabled, tool steps render
+            # and write/exec tools prompt for approval here in the TUI.
+            "use_tools": True,
+            "interactive": True,
         }
         if self.conversation_id:
             payload["conversation_id"] = self.conversation_id
@@ -1262,6 +1272,27 @@ class TicoTuiApp(App[int]):
 
                     if isinstance(chunk.get("rag_sources"), list):
                         rag_sources = chunk["rag_sources"]
+
+                    step = chunk.get("tico_tool_step")
+                    if isinstance(step, dict):
+                        key = "tui.tools.step_ran" if step.get("executed") else (
+                            "tui.tools.step_denied"
+                        )
+                        async with paint_lock:
+                            await md_stream.write(
+                                t(key, tool=step.get("tool", "?"), access=step.get("access", "?"))
+                            )
+                        continue
+
+                    approval = chunk.get("tico_tool_approval")
+                    if isinstance(approval, dict):
+                        approved = await self.push_screen_wait(ToolApprovalModal(approval))
+                        with contextlib.suppress(Exception):
+                            await self._http.post(
+                                f"/v1/tool_approvals/{approval['id']}",
+                                json={"approved": bool(approved)},
+                            )
+                        continue
 
                     delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                     tok = delta.get("content")

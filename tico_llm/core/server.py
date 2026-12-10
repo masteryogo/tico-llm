@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,8 +31,10 @@ from tico_llm.core.catalog import (
     recommend_model,
 )
 from tico_llm.core.config import (
+    MCPServerConfig,
     RoutingMode,
     TicoSettings,
+    ToolPermission,
     load_settings,
     save_persisted_config,
 )
@@ -46,6 +50,10 @@ from tico_llm.core.local_runtime import (
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk, augment_messages_with_rag
 from tico_llm.core.router import HybridRouter
 from tico_llm.core.storage import PocketStorage
+from tico_llm.tools.loop import ToolLoop
+from tico_llm.tools.native import build_native_provider
+from tico_llm.tools.policy import AuditLogger, ToolPolicy, parse_fs_roots
+from tico_llm.tools.registry import ToolRegistry, build_registry
 
 #: Value of ``/health``'s ``service`` field, used by clients to confirm identity.
 SERVICE_NAME = "tico"
@@ -68,6 +76,16 @@ class ChatCompletionRequest(BaseModel):
     use_rag: bool = False
     rag_top_k: int = Field(default=4, ge=1, le=20)
     conversation_id: str | None = None
+    # When true (and tools are enabled in config), Tico runs the agentic tool
+    # loop server-side instead of a single completion.
+    use_tools: bool = False
+    # When true (streaming only), a write/exec tool emits an approval event and
+    # waits for the client to allow or deny it, instead of denying headlessly.
+    interactive: bool = False
+
+
+class ToolApprovalRequest(BaseModel):
+    approved: bool
 
 
 class LocalStartRequest(BaseModel):
@@ -86,6 +104,12 @@ class ConfigUpdateRequest(BaseModel):
     groq_model: str | None = None
     gemini_model: str | None = None
     openrouter_model: str | None = None
+    # Tool use
+    tools_enabled: bool | None = None
+    mcp_servers: list[MCPServerConfig] | None = None
+    tool_overrides: dict[str, ToolPermission] | None = None
+    tool_fs_roots: str | None = None
+    tool_max_iterations: int | None = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -134,6 +158,242 @@ class DaemonContext:
     router: HybridRouter
     storage: PocketStorage
     rag: LocalRAGEngine
+    #: Lazily built on first tool-enabled request; holds live MCP subprocesses.
+    tool_registry: ToolRegistry | None = None
+    #: Open interactive tool approvals, keyed by id, awaited by the loop and
+    #: resolved by POST /v1/tool_approvals/{id}.
+    pending_approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
+
+
+async def _ensure_tool_registry(ctx: DaemonContext) -> ToolRegistry:
+    """Build (once) and return the registry of native + configured MCP tools."""
+    if ctx.tool_registry is None:
+        native = build_native_provider(ctx.rag, parse_fs_roots(ctx.settings.tool_fs_roots))
+        registry = build_registry(ctx.settings, extra_providers=[native])
+        await registry.load()
+        ctx.tool_registry = registry
+    return ctx.tool_registry
+
+
+def _tool_model_fn(
+    ctx: DaemonContext, payload: dict[str, Any], mode: RoutingMode
+) -> Any:
+    """Adapt the router to the loop's ``ModelFn`` interface."""
+    base_payload = {
+        k: v for k, v in payload.items() if k not in {"messages", "tools", "tool_choice"}
+    }
+
+    async def model_fn(
+        msgs: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        p = dict(base_payload)
+        p["messages"] = msgs
+        if tools:
+            p["tools"] = tools
+        completion = await ctx.router.complete(p, mode=mode)
+        return completion.response
+
+    return model_fn
+
+
+def _build_tool_loop(ctx: DaemonContext, registry: ToolRegistry) -> ToolLoop:
+    """Build the headless server-side loop (no approval callback)."""
+    return ToolLoop(
+        registry,
+        ToolPolicy.from_settings(ctx.settings),
+        audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
+        approval=None,
+        max_iterations=ctx.settings.tool_max_iterations,
+    )
+
+
+def _tool_headers(meta: dict[str, Any], mode: RoutingMode) -> dict[str, str]:
+    return {
+        "X-Tico-Provider": str(meta.get("provider", "")),
+        "X-Tico-Model": str(meta.get("model", "")),
+        "X-Tico-Mode": str(meta.get("mode", mode)),
+        "X-Tico-Fallback": "true" if meta.get("fallback_used") else "false",
+        "X-Tico-Tools": "true",
+    }
+
+
+async def _run_tool_loop(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Run the loop to completion and return (body, response headers)."""
+    loop = _build_tool_loop(ctx, registry)
+    result = await loop.run(messages, _tool_model_fn(ctx, payload, mode))
+
+    body = dict(result.response)
+    body["tico_tool_steps"] = [s.model_dump() for s in result.steps]
+    return body, _tool_headers(body.get("tico") or {}, mode)
+
+
+def _stream_tool_loop(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+    rag_sources: list[dict[str, Any]],
+    conversation_id: str | None,
+) -> StreamingResponse:
+    """Stream the loop as SSE: one ``tico_tool_step`` event per call, then the answer."""
+    loop = _build_tool_loop(ctx, registry)
+    model_fn = _tool_model_fn(ctx, payload, mode)
+
+    async def _gen() -> AsyncIterator[str]:
+        try:
+            async for event in loop.run_events(messages, model_fn):
+                if event["type"] == "step":
+                    payload_out = {"tico_tool_step": event["step"].model_dump()}
+                    yield f"data: {json.dumps(payload_out, ensure_ascii=False)}\n\n"
+                    continue
+                response = event["response"]
+                content = _extract_assistant_text(response)
+                meta = response.get("tico") or {}
+                chunk = _final_chunk(response, content, rag_sources)
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                if conversation_id and content:
+                    ctx.storage.add_message(
+                        conversation_id,
+                        "assistant",
+                        content,
+                        provider=meta.get("provider"),
+                        model=meta.get("model"),
+                    )
+        except Exception as exc:
+            err = {"error": {"message": describe(exc), "type": "tool_loop"}}
+            yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        _gen(), media_type="text/event-stream", headers={"X-Tico-Tools": "true"}
+    )
+
+
+def _final_chunk(
+    response: dict[str, Any], content: str, rag_sources: list[dict[str, Any]]
+) -> dict[str, Any]:
+    meta = response.get("tico") or {}
+    chunk: dict[str, Any] = {
+        "id": response.get("id", "chatcmpl-tico"),
+        "object": "chat.completion.chunk",
+        "model": response.get("model"),
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }
+        ],
+        "tico": meta,
+    }
+    if rag_sources:
+        chunk["rag_sources"] = rag_sources
+    return chunk
+
+
+def _stream_tool_loop_interactive(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+    rag_sources: list[dict[str, Any]],
+    conversation_id: str | None,
+    approval_timeout: float = 120.0,
+) -> StreamingResponse:
+    """Stream the loop with interactive approval over the ``pending_approvals`` channel.
+
+    A write/exec verdict emits a ``tico_tool_approval`` event and blocks the loop
+    until POST /v1/tool_approvals/{id} resolves it (or the timeout denies it).
+    """
+    model_fn = _tool_model_fn(ctx, payload, mode)
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    async def approval(spec: Any, arguments: dict[str, Any], decision: Any) -> bool:
+        approval_id = uuid4().hex
+        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        ctx.pending_approvals[approval_id] = future
+        await queue.put(
+            (
+                "event",
+                {
+                    "tico_tool_approval": {
+                        "id": approval_id,
+                        "tool": spec.name,
+                        "access": decision.access,
+                        "reason": decision.reason,
+                        "arguments_keys": sorted(arguments.keys()),
+                    }
+                },
+            )
+        )
+        try:
+            return await asyncio.wait_for(future, timeout=approval_timeout)
+        except (TimeoutError, asyncio.CancelledError):
+            return False
+        finally:
+            ctx.pending_approvals.pop(approval_id, None)
+
+    loop = ToolLoop(
+        registry,
+        ToolPolicy.from_settings(ctx.settings),
+        audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
+        approval=approval,
+        max_iterations=ctx.settings.tool_max_iterations,
+    )
+
+    async def _drive() -> None:
+        try:
+            async for event in loop.run_events(messages, model_fn):
+                if event["type"] == "step":
+                    await queue.put(("event", {"tico_tool_step": event["step"].model_dump()}))
+                else:
+                    await queue.put(("final", event["response"]))
+        except Exception as exc:  # noqa: BLE001 - surfaced to the client as an SSE error
+            await queue.put(("error", exc))
+        finally:
+            await queue.put(("done", None))
+
+    async def _gen() -> AsyncIterator[str]:
+        task = asyncio.create_task(_drive())
+        try:
+            while True:
+                kind, data = await queue.get()
+                if kind == "event":
+                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+                elif kind == "final":
+                    content = _extract_assistant_text(data)
+                    chunk = _final_chunk(data, content, rag_sources)
+                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                    if conversation_id and content:
+                        meta = data.get("tico") or {}
+                        ctx.storage.add_message(
+                            conversation_id, "assistant", content,
+                            provider=meta.get("provider"), model=meta.get("model"),
+                        )
+                elif kind == "error":
+                    err = {"error": {"message": describe(data), "type": "tool_loop"}}
+                    yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+                elif kind == "done":
+                    break
+        finally:
+            task.cancel()
+            # A disconnect must not leave a tool waiting: deny anything pending.
+            for fut in list(ctx.pending_approvals.values()):
+                if not fut.done():
+                    fut.set_result(False)
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        _gen(), media_type="text/event-stream", headers={"X-Tico-Tools": "true"}
+    )
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -188,6 +448,8 @@ def create_app(
         try:
             yield
         finally:
+            if ctx.tool_registry is not None:
+                await ctx.tool_registry.aclose()
             await ctx.local_runtime.stop()
 
     app = FastAPI(
@@ -358,10 +620,49 @@ def create_app(
             ctx.storage.add_message(req.conversation_id, "user", user_text)
 
         payload = req.model_dump(
-            exclude={"mode", "use_rag", "rag_top_k", "conversation_id"},
+            exclude={
+                "mode", "use_rag", "rag_top_k", "conversation_id", "use_tools", "interactive"
+            },
             exclude_none=True,
         )
         payload["messages"] = messages
+
+        # Server-side tool loop (native + MCP tools). Supports both a single
+        # JSON body and an SSE stream that emits one event per tool step.
+        if req.use_tools and ctx.settings.tools_enabled:
+            registry = await _ensure_tool_registry(ctx)
+            if registry.specs():
+                rag_sources = [c.model_dump() for c in rag_chunks]
+                if req.stream and req.interactive:
+                    return _stream_tool_loop_interactive(
+                        ctx, registry, payload, messages, effective_mode,
+                        rag_sources, req.conversation_id,
+                    )
+                if req.stream:
+                    return _stream_tool_loop(
+                        ctx, registry, payload, messages, effective_mode,
+                        rag_sources, req.conversation_id,
+                    )
+                try:
+                    body, headers = await _run_tool_loop(
+                        ctx, registry, payload, messages, effective_mode
+                    )
+                except Exception as exc:
+                    raise _http_error(503, exc) from exc
+                if rag_chunks:
+                    body["rag_sources"] = rag_sources
+                if req.conversation_id:
+                    assistant_text = _extract_assistant_text(body)
+                    if assistant_text:
+                        meta = body.get("tico") or {}
+                        ctx.storage.add_message(
+                            req.conversation_id,
+                            "assistant",
+                            assistant_text,
+                            provider=meta.get("provider"),
+                            model=meta.get("model"),
+                        )
+                return JSONResponse(content=body, headers=headers)
 
         if req.stream:
             try:
@@ -445,6 +746,19 @@ def create_app(
 
         return JSONResponse(content=body, headers=result.meta.to_headers())
 
+    @app.post("/v1/tool_approvals/{approval_id}")
+    async def resolve_tool_approval(
+        approval_id: str, req: ToolApprovalRequest
+    ) -> dict[str, Any]:
+        """Resolve a pending interactive tool approval (allow or deny)."""
+        future = ctx.pending_approvals.get(approval_id)
+        if future is None or future.done():
+            raise HTTPException(
+                status_code=404, detail="Unknown or already-resolved approval."
+            )
+        future.set_result(req.approved)
+        return {"approval_id": approval_id, "approved": req.approved}
+
     # --- Local Runtime Control ---
 
     @app.post("/api/local/start")
@@ -499,7 +813,44 @@ def create_app(
         ctx.settings = save_persisted_config(ctx.settings, updates)
         ctx.local_runtime.settings = ctx.settings
         ctx.router.reload_settings(ctx.settings)
+        # Tool config may have changed (servers, policy): drop the cached
+        # registry so the next tool request rebuilds it from fresh settings.
+        if ctx.tool_registry is not None:
+            await ctx.tool_registry.aclose()
+            ctx.tool_registry = None
         return ctx.settings.to_public_dict()
+
+    @app.get("/api/tools")
+    async def list_tools() -> dict[str, Any]:
+        """Tools the model can use right now, for the settings screen.
+
+        Empty while tools are off, so opening settings never starts MCP
+        subprocesses for a feature the user has not enabled.
+        """
+        if not ctx.settings.tools_enabled:
+            return {"enabled": False, "tools": [], "errors": {}, "overrides": {}}
+        registry = await _ensure_tool_registry(ctx)
+        policy = ToolPolicy.from_settings(ctx.settings)
+        tools = []
+        for s in registry.specs():
+            access, permission, overridden = policy.base_permission(s)
+            tools.append(
+                {
+                    "name": s.name,
+                    "raw_name": s.raw_name,
+                    "provider": s.provider,
+                    "description": s.description,
+                    "access": access,
+                    "permission": permission,
+                    "overridden": overridden,
+                }
+            )
+        return {
+            "enabled": True,
+            "tools": tools,
+            "errors": dict(registry.errors),
+            "overrides": dict(ctx.settings.tool_overrides),
+        }
 
     # --- Conversations ---
 

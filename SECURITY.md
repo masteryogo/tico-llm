@@ -48,6 +48,12 @@ interesting surface is concentrated:
   or outbound requests.
 - **Desktop shell** — making the app talk to a non-Tico service, or
   bypassing the Content Security Policy.
+- **Tool policy bypass** — with tool use enabled, running a `write` or `exec`
+  tool without the operator's pre-authorisation or interactive approval;
+  escaping the `tool_fs_roots` confinement; or a prompt-injected document, web
+  page, or tool result that drives a tool call the policy would otherwise deny.
+  The permission engine decides from the tool and its arguments, never from the
+  model's stated intent — a way around that is in scope.
 
 ## What is out of scope
 
@@ -58,8 +64,9 @@ interesting surface is concentrated:
   `0600` and the directory `0700` on POSIX; protecting against an attacker who
   is already running as your user is not a goal. OS keyring support is a
   welcome feature request, not a vulnerability report.
-- **Model output.** Hallucinations, unsafe content or prompt injection in a
-  response from a model you chose to run.
+- **Model output.** Hallucinations or unsafe content in a response from a model
+  you chose to run. Prompt injection is out of scope *as text* — but once it
+  causes a tool side effect, see "Tool policy bypass" above, which is in scope.
 - **Vulnerabilities in llama.cpp, FastAPI or other dependencies.** Report those
   upstream; tell us if Tico's use makes an upstream issue meaningfully
   worse.
@@ -76,3 +83,20 @@ If you expose the daemon beyond loopback:
    travels in the clear otherwise.
 4. Run it as a dedicated, unprivileged user. It starts subprocesses and writes
    to its data directory.
+
+If you enable tool use (`tools_enabled`):
+
+1. It is off by default. Turn it on only when you want the model to call tools.
+2. Reads run freely; writes and exec need confirmation. On a headless caller
+   that confirmation cannot be asked, so they are denied unless you listed the
+   tool as `allow` in `tool_overrides` — pre-authorise narrowly, never with a
+   broad glob like `*`.
+3. Set `tool_fs_roots` to confine every file tool (reads included) to the
+   directories you name. The built-in `read_file` and `list_directory` tools are
+   offered **only** when `tool_fs_roots` is set, and never reach outside those
+   roots — with no roots there is no native filesystem access at all. They are
+   in-process (no Node or external server), so they are available without an MCP.
+4. MCP servers are third-party programs you launch (`npx`, `uvx`, …). Treat an
+   `mcp_servers` entry like installing a dependency: know what it runs.
+5. Every tool decision is appended to `tool_audit.log` in the data directory —
+   review it to see what ran.

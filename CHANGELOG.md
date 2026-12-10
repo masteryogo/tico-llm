@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tool use: Tico can be an MCP host.** With `tools_enabled` set, the local
+  model can call tools — native ones (`rag_search` over your documents,
+  `search_docs` over offline DevDocs) and any [MCP](https://modelcontextprotocol.io)
+  server you configure in `mcp_servers` (Filesystem, Git, Fetch, SQLite,
+  Desktop Commander, …). Tico runs the agentic loop server-side: it advertises
+  the tools, executes the calls under policy, and loops until the model answers.
+  Send `use_tools: true` to `POST /v1/chat/completions`; add `stream: true` to
+  get one SSE `tico_tool_step` event per call. The MCP SDK ships in the optional
+  `tools` extra: `pip install 'tico-llm[tools]'`.
+
+- **A permission engine gates every tool call.** Reads run freely; writes and
+  exec need confirmation. Where a human is present (`interactive: true` on a
+  stream) an approval event is emitted and the loop waits for
+  `POST /v1/tool_approvals/{id}`; on a headless caller the call is denied unless
+  the operator pre-authorised the tool in `tool_overrides`. `tool_fs_roots`
+  confines file tools, and every decision is written to `tool_audit.log`. The
+  engine decides from the tool name and arguments, never the model's intent, so
+  a prompt-injected document cannot talk its way past it.
+
+- **Native file tools, no toolchain required.** When `tool_fs_roots` is set, the
+  `tico` provider also offers `read_file` and `list_directory`, in-process and
+  confined to those roots — so the model can read project files without Node, a
+  `npx` server, or any MCP. With no roots they are absent (no filesystem access
+  at all), keeping the safe default. Large files are truncated before reaching
+  the model's context.
+
+- **`tico tools` CLI.** `tico tools list` shows the tools the model can call and
+  their read/write/exec class; `tico tools index-docs <db.json> --slug <name>`
+  indexes a DevDocs set into the offline docs search.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added

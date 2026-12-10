@@ -517,3 +517,13 @@ export function TicoMark(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function MoreIcon(props: IconProps) {
+  return (
+    <BaseIcon size={15} {...props}>
+      <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
+    </BaseIcon>
+  );
+}

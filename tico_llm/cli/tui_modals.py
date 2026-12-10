@@ -228,3 +228,38 @@ class HelpModal(ModalScreen[None]):
 
     def action_close(self) -> None:
         self.dismiss(None)
+
+
+class ToolApprovalModal(ModalScreen[bool]):
+    """Asks the user to allow or deny a write/exec tool the model requested."""
+
+    BINDINGS = [
+        Binding("y", "allow", t("tui.tools.allow"), show=True),
+        Binding("enter", "allow", t("tui.tools.allow"), show=False),
+        Binding("n", "deny", t("tui.tools.deny"), show=True),
+        Binding("escape", "deny", t("tui.tools.deny"), show=False),
+    ]
+
+    def __init__(self, approval: dict[str, Any]) -> None:
+        super().__init__()
+        self._approval = approval
+
+    def compose(self) -> ComposeResult:
+        appr = self._approval
+        with Vertical(id="modal-dialog"):
+            yield Static(t("tui.tools.approval_title"), id="modal-title")
+            yield Static(
+                t(
+                    "tui.tools.approval_body",
+                    tool=appr.get("tool", "?"),
+                    access=appr.get("access", "?"),
+                )
+            )
+            yield Static(t("tui.tools.reason", reason=appr.get("reason", "")))
+            yield Static(t("tui.tools.approval_footer"), id="modal-footer")
+
+    def action_allow(self) -> None:
+        self.dismiss(True)
+
+    def action_deny(self) -> None:
+        self.dismiss(False)

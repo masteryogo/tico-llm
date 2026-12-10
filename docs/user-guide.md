@@ -17,6 +17,7 @@ explained.
 - [Talking to it](#talking-to-it)
 - [The desktop app](#the-desktop-app)
 - [Your documents (RAG)](#your-documents-rag)
+- [Tools: letting Tico act](#tools-letting-tico-act-optional)
 - [Where your things live](#where-your-things-live)
 - [Starting with the computer](#starting-with-the-computer)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -262,6 +263,55 @@ tico chat --rag "what does the contract say about termination?"
 ```
 
 Answers cite the passages they used, so you can check rather than trust.
+
+---
+
+## Tools: letting Tico act (optional)
+
+By default Tico only talks. If you turn **Tools** on (the button in the app's
+Settings, or `tools_enabled` in config), the local model can also **act**: read
+files, run commands, query a SQLite database or search language documentation —
+all on your machine, nothing leaves it. It decides on its own when to use each
+tool and loops until it reaches an answer.
+
+What keeps this safe is **permission**, and it does not depend on what the model
+"wants":
+
+- **Reading runs freely.** Opening and reading files is allowed.
+- **Writing or running asks you first.** A prompt shows which tool, with which
+  access, and why; you answer allow or deny. With nobody to confirm (automated
+  use) it defaults to "denied" unless you pre-authorized it.
+- File tools stay **confined** to the folders you authorized (`tool_fs_roots`),
+  reads included.
+- Every decision is logged.
+
+Tools come from **MCP servers** you connect (Filesystem, Git, Fetch, Desktop
+Commander, SQLite) and from a native set built into Tico. Install the extra
+once:
+
+```bash
+pip install 'tico-llm[tools]'
+```
+
+Reading and listing files is part of that native set — **no Node, no external
+server, and no extra above**. Just authorize a folder (`tool_fs_roots`): from
+then on the model can open and list files **inside it**, and only it. With no
+folder authorized, there is no file access at all. The extra is only needed for
+MCP servers (Filesystem, Git, …).
+
+### Offline language documentation (DevDocs)
+
+Tico indexes [DevDocs](https://devdocs.io) docsets and searches them offline,
+reusing the same RAG index:
+
+```bash
+tico tools index-docs ~/python.json --slug python          # index a local db.json
+tico tools index-docs ~/python.json --slug python --fetch  # download from DevDocs and index
+tico tools list                                            # available tools
+```
+
+With tools on, the model consults that documentation on its own while
+answering.
 
 ---
 

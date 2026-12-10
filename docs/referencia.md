@@ -82,6 +82,8 @@ motor) e extensões opcionais do Tico:
 | `use_rag` | `bool` | `false` | Busca trechos relevantes no índice RAG local antes de gerar |
 | `rag_top_k` | `int` (`1..20`) | `4` | Quantidade de trechos RAG injetados quando `use_rag` é `true` |
 | `conversation_id` | `string \| null` | `null` | Persiste os turnos do usuário e do assistente na conversa informada no SQLite |
+| `use_tools` | `bool` | `false` | Roda o laço de ferramentas no servidor (exige `tools_enabled` na config) |
+| `interactive` | `bool` | `false` | Só em streaming: emite evento de aprovação para vereditos `ask` em vez de negar headless |
 
 Exemplo com `curl`:
 
@@ -114,6 +116,61 @@ Além disso, o Tico inclui um objeto `tico` (com `provider`, `model`, `mode`,
 `fallback_used`, `attempts`, `latency_ms`) — e `rag_sources` quando o RAG
 encontrou trechos — no corpo JSON da resposta (ou no primeiro chunk SSE `data:`
 quando `stream: true`).
+
+### Uso de ferramentas (host MCP)
+
+Com `tools_enabled` ligado na config, uma requisição com `use_tools: true` roda
+o laço no servidor: o Tico anuncia as ferramentas ao modelo, executa cada
+chamada sob a política de permissão e repete até o modelo responder (ou até
+`tool_max_iterations`, quando força uma resposta só em texto). Precisa do SDK
+do MCP: `pip install 'tico-llm[tools]'`.
+
+As ferramentas vêm de duas fontes:
+
+- **Nativas** (provedor `tico`): `rag_search` (seus documentos) e `search_docs`
+  (docs offline do DevDocs, indexados com `tico tools index-docs`). Quando
+  `tool_fs_roots` está definido, surgem mais duas — `read_file` e
+  `list_directory` — cada uma confinada a essas raízes. Sem raízes elas não
+  existem: nenhum acesso ao sistema de arquivos, o padrão seguro. Não precisam de
+  Node nem de servidor externo.
+- **Servidores MCP** listados em `mcp_servers`; cada um sobe por stdio e suas
+  ferramentas ganham o namespace `<servidor>-<ferramenta>`.
+
+**Política de permissão.** Cada chamada é classificada `read` / `write` /
+`exec` pelo nome e resolvida em `allow` / `ask` / `deny`:
+
+- `read` → `allow`; `write` e `exec` → `ask`.
+- `ask` vira um diálogo quando `interactive: true` no streaming; caso contrário
+  (headless) é negada, salvo se a ferramenta estiver como `allow` em
+  `tool_overrides`.
+- Com `tool_fs_roots` definido, qualquer argumento de caminho fora das raízes é
+  negado, inclusive leitura.
+- As decisões são gravadas em `tool_audit.log` no diretório de dados.
+
+**Eventos de streaming.** Com `stream: true`, o corpo SSE traz um evento por
+chamada de ferramenta antes da resposta final:
+
+```
+data: {"tico_tool_step": {"tool": "fs-read_file", "access": "read", "permission": "allow", "executed": true, ...}}
+data: {"tico_tool_approval": {"id": "ab12…", "tool": "fs-write_file", "access": "write", "reason": "...", "arguments_keys": ["path"]}}
+data: {"choices": [{"delta": {"content": "..."}}], "tico": {...}}
+data: [DONE]
+```
+
+Uma requisição não-streaming retorna o corpo final com um array
+`tico_tool_steps`. O cabeçalho `X-Tico-Tools: true` marca uma resposta do laço.
+
+**Aprovar uma ferramenta (interativo).** Ao receber um evento
+`tico_tool_approval`, permita ou negue:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/tool_approvals/ab12... \
+  -H "Content-Type: application/json" \
+  -d '{"approved": true}'
+```
+
+O laço retoma com a decisão. Desconexão do cliente ou 120 s de espera negam a
+chamada pendente.
 
 ### Respostas de erro
 
@@ -169,6 +226,8 @@ automaticamente se necessário).
 | `tico rag add <CAMINHO>` | `--recursive/--no-recursive` | Indexa arquivo ou pasta no SQLite FTS5 |
 | `tico rag list` | `--json` | Lista documentos indexados |
 | `tico rag search <CONSULTA>` | `-k/--top-k`, `--json` | Testa busca BM25/híbrida nos documentos indexados |
+| `tico tools list` | `--json` | Lista as ferramentas que o modelo pode chamar e sua classe read/write/exec |
+| `tico tools index-docs <DB.JSON>` | `--slug` | Indexa um `db.json` do DevDocs na busca de docs offline |
 | `tico service install` | `--linger` (Linux) | Registra início automático por usuário |
 | `tico service status` | — | Verifica se o início automático está registrado e se o daemon responde |
 | `tico service uninstall` | — | Remove o registro de início automático |
@@ -214,3 +273,8 @@ variáveis de ambiente (ou arquivo `.env` local). Qualquer campo de
 | `groq_model` | `"llama-3.3-70b-versatile"` | Modelo padrão da Groq |
 | `gemini_model` | `"gemini-2.5-flash"` | Modelo padrão do Gemini |
 | `openrouter_model` | `"meta-llama/llama-3.3-70b-instruct:free"` | Modelo padrão do OpenRouter |
+| `tools_enabled` | `false` | Chave-mestra do uso de ferramentas (host MCP). Desligado = roteador puro |
+| `mcp_servers` | `[]` | Servidores MCP a subir: cada um `{name, command, args, env, cwd, enabled}` |
+| `tool_overrides` | `{}` | Por ferramenta ou glob → `"allow"`/`"ask"`/`"deny"`; onde mora a pré-autorização |
+| `tool_fs_roots` | `null` | Raízes (separadas por `os.pathsep`) que confinam todo tool de arquivo, leitura inclusa |
+| `tool_max_iterations` | `6` | Máximo de idas e voltas modelo↔ferramenta antes de forçar resposta em texto |

@@ -9,14 +9,17 @@ import {
   DocumentRecord,
   RetrievedChunk,
   RoutingMode,
+  ToolApproval,
   getDaemonUrl,
   initDaemonConnection,
   streamChat,
   DaemonError,
 } from "./api";
+import { Dialog } from "./components/Dialog";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VramMeter } from "./components/VramMeter";
+import { RowMenu } from "./components/RowMenu";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { diskUsedGb, formatGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
@@ -28,7 +31,6 @@ import {
   FolderPlusIcon,
   NotePlusIcon,
   PlayIcon,
-  PowerOffIcon,
   PromptSparkIcon,
   RefreshIcon,
   SearchIcon,
@@ -109,9 +111,9 @@ export default function App() {
   // Deleting is irreversible and the weights took a long download to get, so
   // the first click only arms the button; the second one, which names the
   // size being freed, is what deletes.
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<ToolApproval | null>(null);
 
   // RAG workbench state
   const [ingesting, setIngesting] = useState(false);
@@ -304,10 +306,8 @@ export default function App() {
     setError(null);
     try {
       await api.deleteModel(modelId);
-      setPendingDelete(null);
       await refreshAll();
     } catch (e) {
-      setPendingDelete(null);
       setError(describeError(e, copy));
     } finally {
       setBusyLocal(false);
@@ -320,6 +320,29 @@ export default function App() {
     }
     setInput(promptText);
     composerRef.current?.focus();
+  }
+
+  const toolsEnabled = status?.config.tools_enabled ?? false;
+
+  async function handleToggleTools(next: boolean) {
+    try {
+      await api.updateConfig({ tools_enabled: next });
+      const st = await api.getStatus();
+      setStatus(st);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
+  async function resolveApproval(approved: boolean) {
+    const approval = pendingApproval;
+    if (!approval) return;
+    setPendingApproval(null);
+    try {
+      await api.resolveToolApproval(approval.id, approved);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
   }
 
   async function handleSend() {
@@ -360,8 +383,24 @@ export default function App() {
           mode,
           use_rag: useRag,
           conversation_id: convId,
+          use_tools: toolsEnabled,
+          interactive: toolsEnabled,
         },
         {
+          onToolStep: (step) => {
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                next[next.length - 1] = {
+                  ...last,
+                  tool_steps: [...(last.tool_steps ?? []), step],
+                };
+              }
+              return next;
+            });
+          },
+          onToolApproval: (approval) => setPendingApproval(approval),
           onMeta: (meta) => {
             setMessages((prev) => {
               const next = [...prev];
@@ -451,7 +490,7 @@ export default function App() {
     }
   }
 
-  async function handleSaveKeys() {
+  async function handleSaveKeys(): Promise<boolean> {
     const patch: Record<string, unknown> = {};
     if (groqKey.trim()) patch.groq_api_key = groqKey.trim();
     if (geminiKey.trim()) patch.gemini_api_key = geminiKey.trim();
@@ -464,8 +503,10 @@ export default function App() {
       setKeysFeedback(copy.providersView.keysSavedFeedback);
       setTimeout(() => setKeysFeedback(null), 3500);
       await refreshAll();
+      return true;
     } catch (e) {
       setError(describeError(e, copy));
+      return false;
     }
   }
 
@@ -594,14 +635,33 @@ export default function App() {
                 ) : (
                   <div className="turn-stream">
                     {messages.map((m, idx) =>
-                      <MessageTurn
-                        key={idx}
-                        copy={copy}
-                        message={m}
-                        isLast={idx === messages.length - 1}
-                        sending={sending}
-                        holding={holding}
-                      />
+                      <div key={idx}>
+                        <MessageTurn
+                          copy={copy}
+                          message={m}
+                          isLast={idx === messages.length - 1}
+                          sending={sending}
+                          holding={holding}
+                        />
+                        {m.tool_steps && m.tool_steps.length > 0 && (
+                          <ul className="tool-steps">
+                            {m.tool_steps.map((s, i) => (
+                              <li
+                                key={i}
+                                className={
+                                  s.executed ? "tool-step" : "tool-step tool-step-denied"
+                                }
+                              >
+                                <span className="tool-step-name">{s.tool}</span>
+                                <span className="tool-step-meta">
+                                  {s.access} ·{" "}
+                                  {s.executed ? copy.toolRun.ran : copy.toolRun.denied}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     )}
                     <div ref={endRef} />
                   </div>
@@ -696,54 +756,14 @@ export default function App() {
                         </div>
 
                         <div className="cell-action">
-                          {item.disk_bytes > 0 &&
-                            (pendingDelete === item.model.id ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="action-btn action-btn-danger"
-                                  disabled={busyLocal}
-                                  onClick={() => removeModel(item.model.id)}
-                                >
-                                  <TrashIcon />
-                                  {copy.modelsView.confirmDelete(formatGb(item.disk_bytes))}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="action-btn"
-                                  onClick={() => setPendingDelete(null)}
-                                >
-                                  {copy.modelsView.cancelDelete}
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className="action-btn"
-                                disabled={busyLocal || isRunning}
-                                title={isRunning ? copy.modelsView.deleteHint : undefined}
-                                onClick={() => setPendingDelete(item.model.id)}
-                              >
-                                <TrashIcon />
-                                {copy.modelsView.deleteModel}
-                              </button>
-                            ))}
-                          {pendingDelete === item.model.id ? null : item.model.role === "embedding" ? (
+                          {item.model.role === "embedding" ? (
                             <span className="tag tag-neutral">
                               {item.downloaded
                                 ? copy.modelsView.embeddingsReady
                                 : copy.modelsView.onDemand}
                             </span>
                           ) : isRunning ? (
-                            <button
-                              type="button"
-                              className="action-btn action-btn-danger"
-                              disabled={busyLocal}
-                              onClick={() => toggleLocalRuntime()}
-                            >
-                              <PowerOffIcon />
-                              {copy.modelsView.unloadShort}
-                            </button>
+                            <span className="tag tag-safe">{copy.modelsView.loaded}</span>
                           ) : (
                             <button
                               type="button"
@@ -757,6 +777,15 @@ export default function App() {
                                 : copy.modelsView.downloadAndLoad}
                             </button>
                           )}
+                          <RowMenu
+                            copy={copy}
+                            canDelete={item.disk_bytes > 0}
+                            freeLabel={formatGb(item.disk_bytes)}
+                            isRunning={isRunning}
+                            busy={busyLocal}
+                            onDelete={() => removeModel(item.model.id)}
+                            onUnload={() => toggleLocalRuntime()}
+                          />
                         </div>
                       </div>
                     );
@@ -952,7 +981,40 @@ export default function App() {
         setOpenrouterKey={setOpenrouterKey}
         handleSaveKeys={handleSaveKeys}
         keysFeedback={keysFeedback}
+        toolsEnabled={toolsEnabled}
+        onToggleTools={handleToggleTools}
       />
+
+      {pendingApproval && (
+        <Dialog
+          open
+          title={copy.toolRun.approvalTitle}
+          closeLabel={copy.settings.close}
+          onClose={() => void resolveApproval(false)}
+          size="small"
+        >
+          <p>{copy.toolRun.approvalBody(pendingApproval.tool)}</p>
+          <p className="key-form-note">
+            {copy.toolRun.reason}: {pendingApproval.reason}
+          </p>
+          <div className="key-form-actions">
+            <button
+              type="button"
+              className="action-btn"
+              onClick={() => void resolveApproval(false)}
+            >
+              {copy.toolRun.deny}
+            </button>
+            <button
+              type="button"
+              className="action-btn action-btn-primary"
+              onClick={() => void resolveApproval(true)}
+            >
+              {copy.toolRun.allow}
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

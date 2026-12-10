@@ -41,6 +41,27 @@ def _restrict_file(path: Path) -> None:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
 
+#: A tool permission decision. ``ask`` means "confirm with a human"; where no
+#: human is reachable (a headless API caller) the policy engine degrades it to
+#: ``deny`` unless the operator pre-authorised the tool via ``tool_overrides``.
+ToolPermission = Literal["allow", "ask", "deny"]
+
+
+class MCPServerConfig(BaseModel):
+    """An MCP server Tico launches over stdio to borrow its tools.
+
+    ``env`` may carry secrets (an API key a server needs), so it is never
+    echoed by :meth:`TicoSettings.to_public_dict`.
+    """
+
+    name: str
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    cwd: str | None = None
+    enabled: bool = True
+
+
 class PersistedConfig(BaseModel):
     """User-editable settings stored in ~/.tico/config.json."""
 
@@ -54,6 +75,20 @@ class PersistedConfig(BaseModel):
     gemini_model: str = "gemini-2.5-flash"
     openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
     enable_embeddings: bool = False
+
+    # --- Tool use (MCP host) ---
+    #: Master switch. With tools off, Tico stays a pure router.
+    tools_enabled: bool = False
+    #: MCP servers Tico launches to expose their tools to the model.
+    mcp_servers: list[MCPServerConfig] = Field(default_factory=list)
+    #: Per-tool or per-pattern decisions that override the engine's default
+    #: read/write/exec classification. This is where pre-authorisation lives:
+    #: set a write/exec tool to ``allow`` so headless callers may run it.
+    tool_overrides: dict[str, ToolPermission] = Field(default_factory=dict)
+    #: ``os.pathsep``-separated directories file tools are confined to.
+    tool_fs_roots: str | None = None
+    #: Maximum model<->tool round-trips before the loop stops.
+    tool_max_iterations: int = 6
 
 
 class TicoSettings(BaseSettings):
@@ -75,6 +110,12 @@ class TicoSettings(BaseSettings):
     llama_bin: str | None = None
     require_auth: bool = False
     rag_roots: str | None = None
+
+    tools_enabled: bool = False
+    mcp_servers: list[MCPServerConfig] = Field(default_factory=list)
+    tool_overrides: dict[str, ToolPermission] = Field(default_factory=dict)
+    tool_fs_roots: str | None = None
+    tool_max_iterations: int = 6
 
     routing_mode: RoutingMode = "auto"
     default_local_model: str | None = None
@@ -131,6 +172,22 @@ class TicoSettings(BaseSettings):
             "groq_model": self.groq_model,
             "gemini_model": self.gemini_model,
             "openrouter_model": self.openrouter_model,
+            "tools_enabled": self.tools_enabled,
+            "tool_fs_roots": self.tool_fs_roots,
+            "tool_max_iterations": self.tool_max_iterations,
+            "tool_overrides": dict(self.tool_overrides),
+            # Server ``env`` can hold secrets, so only non-sensitive fields are
+            # surfaced; ``env`` keys and values never leave the daemon here.
+            "mcp_servers": [
+                {
+                    "name": s.name,
+                    "command": s.command,
+                    "args": list(s.args),
+                    "enabled": s.enabled,
+                    "env_keys": sorted(s.env.keys()),
+                }
+                for s in self.mcp_servers
+            ],
         }
 
 

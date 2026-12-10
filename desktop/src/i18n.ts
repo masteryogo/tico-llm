@@ -116,6 +116,31 @@ export interface UiCopy {
     appearance: string;
     theme: string;
     language: string;
+    tools: string;
+    toolsNote: string;
+    toolsOn: string;
+    toolsOff: string;
+    toolsActiveTitle: string;
+    toolsLoading: string;
+    toolsEmpty: string;
+    toolsLoadError: string;
+    toolsProviderError: (provider: string, reason: string) => string;
+    toolPermission: { allow: string; ask: string; deny: string };
+    toolPermissionLabel: (tool: string) => string;
+    toolSaveError: string;
+    /** Display text for built-in tools, by registry name. The backend
+     *  description is written for the model (English) and stays the fallback
+     *  for tools this app does not know, such as MCP servers'. */
+    toolDescriptions: Record<string, string>;
+  };
+  toolRun: {
+    ran: string;
+    denied: string;
+    approvalTitle: string;
+    approvalBody: (tool: string) => string;
+    reason: string;
+    allow: string;
+    deny: string;
   };
   modelPicker: {
     ariaLabel: string;
@@ -185,6 +210,8 @@ export interface UiCopy {
     confirmDelete: (size: string) => string;
     cancelDelete: string;
     deleteHint: string;
+    more: string;
+    loaded: string;
     catalogNotes: Record<string, string>;
   };
   ragView: {
@@ -224,12 +251,12 @@ export interface UiCopy {
     unavailable: string;
     noKey: string;
     enterKey: (engine: string) => string;
-    keysHeading: string;
-    keysDesc: string;
+    keyDialogTitle: (engine: string) => string;
+    keyStoredNote: string;
     configured: string;
     notConfigured: string;
-    openrouterLabel: string;
-    saveKeysBtn: string;
+    saveKeyBtn: string;
+    cancelBtn: string;
     keysSavedFeedback: string;
   };
 }
@@ -339,6 +366,34 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       appearance: "Aparência",
       theme: "Tema",
       language: "Idioma",
+      tools: "Ferramentas",
+      toolsNote:
+        "Deixe o modelo usar ferramentas locais (arquivos, Git, docs) sob permissão.",
+      toolsOn: "Ativadas",
+      toolsOff: "Desativadas",
+      toolsActiveTitle: "Ferramentas ativas",
+      toolsLoading: "Carregando ferramentas...",
+      toolsEmpty: "Nenhuma ferramenta disponível.",
+      toolsLoadError: "Não foi possível listar as ferramentas.",
+      toolsProviderError: (provider, reason) => `${provider}: ${reason}`,
+      toolPermission: { allow: "Permitir", ask: "Perguntar", deny: "Bloquear" },
+      toolPermissionLabel: (tool) => `Permissão de ${tool}`,
+      toolSaveError: "Não foi possível salvar a permissão.",
+      toolDescriptions: {
+        "tico-rag_search":
+          "Busca nos seus documentos locais trechos relevantes para uma pergunta e mostra de qual fonte vieram.",
+        "tico-search_docs":
+          "Busca na documentação offline de linguagens e frameworks (DevDocs) uma API, função ou conceito.",
+      },
+    },
+    toolRun: {
+      ran: "usou",
+      denied: "negada",
+      approvalTitle: "Permitir ferramenta?",
+      approvalBody: (tool) => `O modelo quer executar ${tool}.`,
+      reason: "Motivo",
+      allow: "Permitir",
+      deny: "Negar",
     },
     modelPicker: {
       ariaLabel: "Modelo local ativo",
@@ -429,6 +484,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       confirmDelete: (size) => `Excluir e liberar ${size}`,
       cancelDelete: "Cancelar",
       deleteHint: "Descarregue o modelo para poder excluí-lo.",
+      more: "Mais",
+      loaded: "Carregado",
       catalogNotes: {},
     },
     ragView: {
@@ -472,13 +529,12 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unavailable: "Indisponível",
       noKey: "Sem chave",
       enterKey: (engine) => `Informar a chave de ${engine}`,
-      keysHeading: "Chaves de API gratuitas",
-      keysDesc:
-        "Armazenadas localmente em ~/.tico/config.json. Campos deixados em branco mantêm a chave já salva.",
+      keyDialogTitle: (engine) => `Chave do ${engine}`,
+      keyStoredNote: "Fica salva só neste computador, em ~/.tico/config.json.",
       configured: "configurada",
       notConfigured: "não configurada",
-      openrouterLabel: "OpenRouter (modelos :free)",
-      saveKeysBtn: "Salvar chaves",
+      saveKeyBtn: "Salvar chave",
+      cancelBtn: "Cancelar",
       keysSavedFeedback: "Chaves salvas.",
     },
   },
@@ -586,6 +642,34 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       appearance: "Appearance",
       theme: "Theme",
       language: "Language",
+      tools: "Tools",
+      toolsNote:
+        "Let the model use local tools (files, Git, docs) under permission.",
+      toolsOn: "On",
+      toolsOff: "Off",
+      toolsActiveTitle: "Active tools",
+      toolsLoading: "Loading tools...",
+      toolsEmpty: "No tools available.",
+      toolsLoadError: "Could not list the tools.",
+      toolsProviderError: (provider, reason) => `${provider}: ${reason}`,
+      toolPermission: { allow: "Allow", ask: "Ask", deny: "Block" },
+      toolPermissionLabel: (tool) => `Permission for ${tool}`,
+      toolSaveError: "Could not save the permission.",
+      toolDescriptions: {
+        "tico-rag_search":
+          "Searches your local documents for passages relevant to a question and shows where they came from.",
+        "tico-search_docs":
+          "Searches offline language and framework documentation (DevDocs) for an API, function or concept.",
+      },
+    },
+    toolRun: {
+      ran: "ran",
+      denied: "denied",
+      approvalTitle: "Allow tool?",
+      approvalBody: (tool) => `The model wants to run ${tool}.`,
+      reason: "Reason",
+      allow: "Allow",
+      deny: "Deny",
     },
     modelPicker: {
       ariaLabel: "Active local model",
@@ -674,6 +758,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       confirmDelete: (size) => `Delete and free ${size}`,
       cancelDelete: "Cancel",
       deleteHint: "Unload the model to be able to delete it.",
+      more: "More",
+      loaded: "Loaded",
       catalogNotes: {
         "llama3.2-1b-q4": "Ultra-lightweight for 4 GB RAM PCs with a browser open.",
         "qwen2.5-1.5b-q4": "Strong multilingual instruction following on 4 GB RAM PCs.",
@@ -730,13 +816,12 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unavailable: "Unavailable",
       noKey: "No key",
       enterKey: (engine) => `Enter the ${engine} key`,
-      keysHeading: "Free cloud API keys",
-      keysDesc:
-        "Stored locally in ~/.tico/config.json. Blank fields keep your existing saved key.",
+      keyDialogTitle: (engine) => `${engine} key`,
+      keyStoredNote: "Saved on this computer only, in ~/.tico/config.json.",
       configured: "configured",
       notConfigured: "not configured",
-      openrouterLabel: "OpenRouter (:free models)",
-      saveKeysBtn: "Save keys",
+      saveKeyBtn: "Save key",
+      cancelBtn: "Cancel",
       keysSavedFeedback: "Keys saved.",
     },
   },

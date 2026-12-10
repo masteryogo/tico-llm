@@ -1,18 +1,14 @@
+import { useEffect, useState } from "react";
 import { KeyIcon, MoonIcon, SunIcon } from "../icons";
-import type { DaemonStatus } from "../api";
+import { api } from "../api";
+import type { DaemonStatus, ToolInfo, ToolsListing } from "../api";
 import type { Locale, UiCopy } from "../i18n";
 import { formatProviderName } from "../providerName";
 import { Dialog } from "./Dialog";
 
 type ThemeMode = "light" | "dark";
 
-function focusKeyField(id: string): void {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ block: "center", behavior: "smooth" });
-  // Focus without a second scroll fighting the smooth one above.
-  el.focus({ preventScroll: true });
-}
+type KeyProvider = "groq" | "gemini" | "openrouter";
 
 /**
  * Everything the user sets once and then forgets, in one dialog.
@@ -43,8 +39,11 @@ export type SettingsDialogProps = {
   setGroqKey: (next: string) => void;
   openrouterKey: string;
   setOpenrouterKey: (next: string) => void;
-  handleSaveKeys: () => void;
+  handleSaveKeys: () => Promise<boolean>;
   keysFeedback: string | null;
+
+  toolsEnabled: boolean;
+  onToggleTools: (next: boolean) => void;
 };
 
 export function SettingsDialog({
@@ -64,13 +63,105 @@ export function SettingsDialog({
   setOpenrouterKey,
   handleSaveKeys,
   keysFeedback,
+  toolsEnabled,
+  onToggleTools,
 }: SettingsDialogProps) {
+  const [keyTarget, setKeyTarget] = useState<KeyProvider | null>(null);
+  const [toolsListing, setToolsListing] = useState<ToolsListing | null>(null);
+  const [toolsFailed, setToolsFailed] = useState(false);
+
+  // The list is the daemon's, not a copy kept here: it is whatever the registry
+  // actually loaded, so a configured MCP server shows up without a UI change.
+  // Fetching only while open and enabled keeps the daemon from starting tool
+  // servers for someone who never looks.
+  useEffect(() => {
+    if (!open || !toolsEnabled) {
+      setToolsListing(null);
+      setToolsFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setToolsListing(null);
+    setToolsFailed(false);
+    api
+      .getTools()
+      .then((listing) => {
+        if (!cancelled) setToolsListing(listing);
+      })
+      .catch(() => {
+        if (!cancelled) setToolsFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, toolsEnabled]);
+
+  const [toolSaveFailed, setToolSaveFailed] = useState(false);
+
+  async function setToolPermission(tool: ToolInfo, next: ToolInfo["permission"]) {
+    if (!toolsListing) return;
+    // A choice equal to what the tool does by default is not stored: the
+    // override map then only lists real decisions, and a later change to the
+    // defaults still reaches tools the user never touched.
+    const defaultPermission = tool.access === "read" ? "allow" : "ask";
+    const overrides = { ...toolsListing.overrides };
+    if (next === defaultPermission) delete overrides[tool.name];
+    else overrides[tool.name] = next;
+    setToolSaveFailed(false);
+    try {
+      await api.updateConfig({ tool_overrides: overrides });
+      setToolsListing(await api.getTools());
+    } catch {
+      setToolSaveFailed(true);
+    }
+  }
+
+  const keyFields: Record<
+    KeyProvider,
+    { placeholder: string; value: string; set: (v: string) => void; configured?: boolean }
+  > = {
+    groq: {
+      placeholder: "gsk_...",
+      value: groqKey,
+      set: setGroqKey,
+      configured: status?.config.groq_configured,
+    },
+    gemini: {
+      placeholder: "AIza...",
+      value: geminiKey,
+      set: setGeminiKey,
+      configured: status?.config.gemini_configured,
+    },
+    openrouter: {
+      placeholder: "sk-or-...",
+      value: openrouterKey,
+      set: setOpenrouterKey,
+      configured: status?.config.openrouter_configured,
+    },
+  };
+  const field = keyTarget ? keyFields[keyTarget] : null;
+
+  function closeKeyDialog() {
+    // A key typed and then abandoned must not linger in memory, nor be sent
+    // along with the next save.
+    field?.set("");
+    setKeyTarget(null);
+  }
+
+  async function saveKey() {
+    if (!field?.value.trim()) return;
+    if (await handleSaveKeys()) setKeyTarget(null);
+  }
+
   return (
     <Dialog
       open={open}
       title={copy.settings.title}
       closeLabel={copy.settings.close}
-      onClose={onClose}
+      // While the key pop-up is over this dialog, Escape and outside clicks
+      // belong to the pop-up: both dialogs listen on the document, and
+      // without this one keypress would close the two.
+      onClose={keyTarget ? () => undefined : onClose}
     >
       {/* Appearance first: it is the cheapest change and the one a user is
           most likely to have come for. Keys are the long task. */}
@@ -123,21 +214,22 @@ export function SettingsDialog({
               <span>{copy.providersView.colState}</span>
             </div>
             {status?.providers.map((p) => {
-              // The key form sits right below in this same dialog, so the row
-              // does not open a second window over it: it takes you to the
-              // field. Only cloud engines have one - the local engine needs a
-              // model, not a key.
-              const keyField = p.name === "local" ? null : `key-${p.name}`;
-              const rowProps = keyField
+              // Only cloud engines have a key to enter - the local engine
+              // needs a model, not a key.
+              const keyProvider: KeyProvider | null =
+                p.name === "groq" || p.name === "gemini" || p.name === "openrouter"
+                  ? p.name
+                  : null;
+              const rowProps = keyProvider
                 ? {
                     role: "button" as const,
                     tabIndex: 0,
                     title: copy.providersView.enterKey(formatProviderName(copy, p.name)),
-                    onClick: () => focusKeyField(keyField),
+                    onClick: () => setKeyTarget(keyProvider),
                     onKeyDown: (e: React.KeyboardEvent) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        focusKeyField(keyField);
+                        setKeyTarget(keyProvider);
                       }
                     },
                   }
@@ -145,7 +237,7 @@ export function SettingsDialog({
               return (
               <div
                 key={p.name}
-                className={`ledger-row providers-columns${keyField ? " ledger-row-action" : ""}`}
+                className={`ledger-row providers-columns${keyProvider ? " ledger-row-action" : ""}`}
                 {...rowProps}
               >
                 <div className="cell-title">{formatProviderName(copy, p.name)}</div>
@@ -178,82 +270,131 @@ export function SettingsDialog({
             })}
           </div>
 
-          <div className="panel-section" style={{ maxWidth: 560 }}>
-            <h3 className="panel-heading">{copy.providersView.keysHeading}</h3>
-            <p className="panel-desc">{copy.providersView.keysDesc}</p>
+        {keysFeedback && <p className="feedback-note settings-feedback">{keysFeedback}</p>}
+      </section>
 
-            <label className="field-group">
-              <span className="field-label">
-                <span>{copy.providersMap.groq}</span>
-                <span className="field-state">
-                  {status?.config.groq_configured
-                    ? copy.providersView.configured
-                    : copy.providersView.notConfigured}
-                </span>
-              </span>
-              <input
-                type="password"
-                className="text-field"
-                id="key-groq"
-                placeholder="gsk_..."
-                value={groqKey}
-                onChange={(e) => setGroqKey(e.target.value)}
-              />
-            </label>
+      <section className="settings-group">
+        <h3 className="settings-group-title">{copy.settings.tools}</h3>
+        <p className="settings-group-note">{copy.settings.toolsNote}</p>
+        <div className="settings-row">
+          <span className="settings-row-label">{copy.settings.tools}</span>
+          <button
+            type="button"
+            role="switch"
+            className="settings-switch"
+            aria-checked={toolsEnabled}
+            aria-label={copy.settings.tools}
+            title={toolsEnabled ? copy.settings.toolsOn : copy.settings.toolsOff}
+            onClick={() => onToggleTools(!toolsEnabled)}
+          />
+        </div>
 
-            <label className="field-group">
-              <span className="field-label">
-                <span>{copy.providersMap.gemini}</span>
-                <span className="field-state">
-                  {status?.config.gemini_configured
-                    ? copy.providersView.configured
-                    : copy.providersView.notConfigured}
-                </span>
-              </span>
-              <input
-                type="password"
-                className="text-field"
-                id="key-gemini"
-                placeholder="AIza..."
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-              />
-            </label>
+        {toolsEnabled && (
+          <>
+            <h4 className="tools-active-title">{copy.settings.toolsActiveTitle}</h4>
+            {toolsFailed ? (
+              <p className="tools-status">{copy.settings.toolsLoadError}</p>
+            ) : !toolsListing ? (
+              <p className="tools-status">{copy.settings.toolsLoading}</p>
+            ) : toolsListing.tools.length === 0 ? (
+              <p className="tools-status">{copy.settings.toolsEmpty}</p>
+            ) : (
+              <ul className="tools-list">
+                {toolsListing.tools.map((tool) => (
+                  <li key={tool.name} className="tools-item">
+                    <div className="tools-item-head">
+                    <span className="tools-item-name">
+                      {tool.raw_name}
+                      {/* "tico" is the app itself: naming it beside its own tools
+                          says nothing. Only external servers need an origin. */}
+                      {tool.provider !== "tico" && (
+                        <span className="tools-item-provider">{tool.provider}</span>
+                      )}
+                    </span>
+                    <select
+                      className="tools-perm"
+                      data-permission={tool.permission}
+                      value={tool.permission}
+                      aria-label={copy.settings.toolPermissionLabel(tool.raw_name)}
+                      onChange={(e) =>
+                        void setToolPermission(tool, e.target.value as ToolInfo["permission"])
+                      }
+                    >
+                      <option value="allow">{copy.settings.toolPermission.allow}</option>
+                      <option value="ask">{copy.settings.toolPermission.ask}</option>
+                      <option value="deny">{copy.settings.toolPermission.deny}</option>
+                    </select>
+                    </div>
+                    {(copy.settings.toolDescriptions[tool.name] ?? tool.description) && (
+                      <span className="tools-item-desc">
+                        {copy.settings.toolDescriptions[tool.name] ?? tool.description}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {toolSaveFailed && (
+              <p className="tools-status">{copy.settings.toolSaveError}</p>
+            )}
+            {toolsListing &&
+              Object.entries(toolsListing.errors).map(([provider, reason]) => (
+                <p key={provider} className="tools-status">
+                  {copy.settings.toolsProviderError(provider, reason)}
+                </p>
+              ))}
+          </>
+        )}
+      </section>
 
-            <label className="field-group">
-              <span className="field-label">
-                <span>{copy.providersView.openrouterLabel}</span>
-                <span className="field-state">
-                  {status?.config.openrouter_configured
-                    ? copy.providersView.configured
-                    : copy.providersView.notConfigured}
-                </span>
-              </span>
-              <input
-                type="password"
-                className="text-field"
-                id="key-openrouter"
-                placeholder="sk-or-..."
-                value={openrouterKey}
-                onChange={(e) => setOpenrouterKey(e.target.value)}
-              />
-            </label>
-
-            <div className="inline-row">
+      {keyTarget && field && (
+        <Dialog
+          open
+          title={copy.providersView.keyDialogTitle(formatProviderName(copy, keyTarget))}
+          closeLabel={copy.settings.close}
+          onClose={closeKeyDialog}
+          size="small"
+        >
+          <form
+            className="key-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveKey();
+            }}
+          >
+            <p className="key-form-state">
+              {field.configured
+                ? copy.providersView.configured
+                : copy.providersView.notConfigured}
+            </p>
+            <input
+              type="password"
+              className="text-field"
+              data-autofocus
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={copy.providersView.keyDialogTitle(formatProviderName(copy, keyTarget))}
+              placeholder={field.placeholder}
+              value={field.value}
+              onChange={(e) => field.set(e.target.value)}
+            />
+            <p className="key-form-note">{copy.providersView.keyStoredNote}</p>
+            <div className="key-form-actions">
+              <button type="button" className="action-btn" onClick={closeKeyDialog}>
+                {copy.providersView.cancelBtn}
+              </button>
               <button
-                type="button"
+                type="submit"
                 className="action-btn action-btn-primary"
-                onClick={handleSaveKeys}
+                disabled={!field.value.trim()}
               >
                 <KeyIcon />
-                {copy.providersView.saveKeysBtn}
+                {copy.providersView.saveKeyBtn}
               </button>
-              {keysFeedback && (
-                <span className="feedback-note">{keysFeedback}</span>
-              )}
             </div>
-          </div>
-      </section>
+          </form>
+        </Dialog>
+      )}
     </Dialog>
   );
 }

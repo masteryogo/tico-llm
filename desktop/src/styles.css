@@ -341,6 +341,128 @@ textarea {
   height: 14px;
 }
 
+/* On/off as a switch: position and colour carry the state, so it reads the same
+   in either language. The thumb is always white; the track is the accent's
+   solid shade, which holds contrast on both themes. */
+.settings-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  cursor: pointer;
+  transition:
+    background-color var(--ease),
+    border-color var(--ease);
+}
+
+.settings-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform var(--ease);
+}
+
+.settings-switch[aria-checked="true"] {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+
+.settings-switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tools-active-title {
+  margin: 10px 0 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.tools-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tools-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.tools-item:last-child {
+  border-bottom: 0;
+}
+
+.tools-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tools-perm {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tools-perm:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.tools-perm[data-permission="deny"] {
+  color: var(--muted);
+}
+
+.tools-item-name {
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+
+.tools-item-provider {
+  margin-left: 8px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.tools-item-desc {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tools-status {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .rail-top {
   display: flex;
   align-items: center;
@@ -2034,7 +2156,7 @@ textarea {
 }
 
 .models-columns {
-  grid-template-columns: minmax(190px, 1.8fr) 164px 124px 146px;
+  grid-template-columns: minmax(190px, 1.8fr) 164px 124px 200px;
 }
 
 .providers-columns {
@@ -2373,7 +2495,7 @@ textarea {
 
 .cell-action {
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
 }
 
@@ -2386,4 +2508,127 @@ textarea {
 .ledger-row-action:focus-visible {
   background: var(--accent-tint, rgba(45, 212, 191, 0.08));
   outline: none;
+}
+
+/* Icon-only button and the "More" menu of a model row. */
+.action-btn-icon {
+  padding: 7px 8px;
+}
+
+.row-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-composer);
+}
+
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu-item:hover:not(:disabled),
+.row-menu-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.row-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.row-menu-item-danger {
+  color: var(--err);
+}
+
+.row-menu-item-danger:hover:not(:disabled),
+.row-menu-item-danger:focus-visible {
+  background: var(--err-tint);
+}
+
+.cell-action .action-btn {
+  white-space: nowrap;
+}
+
+/* Pop-up for one engine's key, over the settings dialog. */
+.dialog-panel-small {
+  width: min(420px, 100%);
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 2px;
+}
+
+.key-form-state {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.key-form-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.key-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-feedback {
+  margin: 10px 0 0;
+}
+
+/* Tool-use activity shown under an assistant turn. */
+.tool-steps {
+  list-style: none;
+  margin: 0.25rem 0 0.75rem 2.5rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.tool-step {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.5rem;
+  border-left: 2px solid var(--safe, #3a9);
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  border-radius: 0 4px 4px 0;
+}
+.tool-step-denied {
+  border-left-color: var(--warn, #c73);
+  opacity: 0.8;
+}
+.tool-step-name {
+  font-family: var(--mono, ui-monospace, monospace);
+}
+.tool-step-meta {
+  color: var(--muted, #888);
 }

@@ -1,11 +1,26 @@
-# Guia do Tico
+# Guia do Usuário do Tico
 
 Este guia é para quem quer **usar** o Tico. Ele não supõe que você saiba o que
 é um GGUF, quantização ou VRAM — onde esses termos aparecerem, eles vêm
-explicados. Se você procura como o Tico funciona por dentro, veja
-[arquitetura.md](arquitetura.md).
+explicados.
+
+- Procura endpoints HTTP, flags da CLI ou códigos de erro? Veja a [Referência técnica](referencia.md).
+- Procura como o Tico funciona por dentro? Veja [Arquitetura](arquitetura.md).
 
 *[Read in English](user-guide.md)*
+
+## Sumário
+
+- [O que o Tico faz](#o-que-o-tico-faz)
+- [Instalação](#instalação)
+- [Primeiro contato: `tico doctor`](#primeiro-contato-tico-doctor)
+- [Conversando](#conversando)
+- [O aplicativo de desktop](#o-aplicativo-de-desktop)
+- [Seus documentos (RAG)](#seus-documentos-rag)
+- [Onde ficam as suas coisas](#onde-ficam-as-suas-coisas)
+- [Iniciar junto com o computador](#iniciar-junto-com-o-computador)
+- [Quando algo dá errado](#quando-algo-dá-errado)
+- [Desinstalar](#desinstalar)
 
 ---
 
@@ -19,8 +34,9 @@ memória a sua máquina tem livre de verdade e escolhe o maior modelo que cabe
 **com o sistema ainda respirando**. Se nenhum couber, ele diz isso em vez de
 travar o computador.
 
-Quando você permite, ele também sabe usar camadas gratuitas de serviços na
-nuvem — mas só quando você permite, e você vê qual foi usado em cada resposta.
+Quando você configura chaves para camadas gratuitas de nuvem, o Tico também
+pode usá-las e voltar ao modelo local automaticamente — e cada resposta informa
+qual motor respondeu.
 
 ---
 
@@ -35,18 +51,25 @@ uv tool install tico-llm     # ou: pipx install tico-llm
 tico setup
 ```
 
-`tico setup` baixa duas coisas: o motor que executa o modelo e o modelo em si.
-São alguns gigabytes, uma vez só. Ele pergunta, ao final, se o Tico deve subir
-sozinho quando você liga o computador — responder "não" não limita nada, só
-significa que você abre o Tico quando quiser.
+`tico setup` baixa duas coisas: o motor (`llama-server`) que executa o modelo e
+os pesos do modelo em si. São alguns gigabytes, uma vez só. Ele pergunta, ao
+final, se o Tico deve subir sozinho quando você liga o computador — responder
+"não" não limita nada, só significa que você abre o Tico quando quiser.
+
+Para leitura de arquivos PDF no RAG, inclua o extra `docs`:
+
+```bash
+uv tool install "tico-llm[docs]"   # ou: pipx install "tico-llm[docs]"
+```
 
 Para o aplicativo de desktop, baixe o instalador da
 [página de releases](https://github.com/masteryogo/tico-llm/releases) e abra-o
 depois do `tico setup`.
 
+> [!NOTE]
 > **Os instaladores não são assinados digitalmente.** O Windows vai mostrar um
-> aviso do SmartScreen ("Mais informações" → "Executar assim mesmo") e o macOS
-> vai recusar a primeira abertura (clique com o botão direito → Abrir).
+> aviso do SmartScreen (*Mais informações* → *Executar assim mesmo*) e o macOS
+> vai recusar a primeira abertura (clique com o botão direito → *Abrir*).
 > Assinatura custa uma licença anual por sistema; o projeto ainda não a tem.
 > Isso é um fato sobre o orçamento, não sobre o conteúdo do arquivo.
 
@@ -63,7 +86,7 @@ tico doctor
 Ele responde três perguntas sobre a **sua** máquina. Numa máquina real a saída
 se parece com isto:
 
-```
+```text
 === Hardware e runtime ===
 Sistema: Windows (AMD64)
 CPU: AMD Ryzen 7 7435HS (8C/16T, AVX2=sim, AVX512=não)
@@ -84,16 +107,19 @@ Modo padrão: auto
 Cloud Free: ○ Groq  ○ Gemini  ○ OpenRouter
 ```
 
+(O Tico detecta o idioma do seu sistema automaticamente; defina `TICO_LANG=pt-BR`
+ou `TICO_LANG=en` para sobrescrever.)
+
 Lendo de cima para baixo:
 
 - **"orçamento anti-swap"** é o limite que o Tico se impõe. *Swap* é quando o
   computador fica sem memória e começa a usar o disco como se fosse memória —
   o momento em que tudo fica lento e o cursor engasga. O Tico reserva uma
   folga para o sistema e nunca escolhe um modelo que ultrapasse o que sobra.
-- **"Recomendação Anti-Swap"** é o maior modelo que cabe nessa conta. Se a
-  resposta fosse "nenhum", ele diria — não tentaria mesmo assim.
+- **"Recomendação Anti-Swap"** é o maior modelo utilizável que cabe nessa
+  conta. Se a resposta fosse "nenhum", ele diria — não tentaria mesmo assim.
 - **Cloud Free** mostra quais serviços gratuitos você configurou. `○` é não
-  configurado, e isso não impede nada: só limita o Tico ao seu computador.
+  configurado, e isso não impede nada: mantém o Tico 100% no seu computador.
 
 ---
 
@@ -118,17 +144,22 @@ E em scripts, lendo da entrada padrão:
 cat erro.log | tico chat "o que causou este erro?"
 ```
 
-### Quando a resposta não vem do seu computador
+### Modos de roteamento: local vs. nuvem gratuita
 
 O Tico tem três modos, e você escolhe:
 
-| modo | o que faz |
-|---|---|
+| Modo | O que faz |
+| --- | --- |
 | `local` | **Nunca** sai da máquina. Nenhum texto seu é enviado a lugar nenhum. |
-| `cloud_free` | Usa as camadas gratuitas que você configurou. |
-| `auto` | Tenta o seu computador primeiro; recorre à nuvem gratuita quando o pedido não cabe localmente. |
+| `auto` | Tenta primeiro as camadas gratuitas de nuvem que você configurou (Groq → Gemini → OpenRouter `:free`, pulando provedores em cooldown de `429`) e cai automaticamente para o modelo local. Sem chaves de nuvem configuradas, roda 100% localmente. |
+| `cloud_free` | Mesma rotação nuvem-primeiro com fallback local. Útil para deixar explícita a preferência por nuvem. |
 
-Para fixar um modo:
+> [!IMPORTANT]
+> Cada resposta informa qual motor respondeu. Se você tem chaves de nuvem
+> configuradas e quer certeza de que **nada sai da máquina**, use `local` — a
+> garantia vem do modo, não da sorte.
+
+Para fixar um modo padrão:
 
 ```bash
 tico mode local
@@ -140,14 +171,11 @@ Ou só para a conversa atual:
 tico chat --mode local "..."
 ```
 
-Cada resposta diz de onde veio. Se você está em `auto` e quer certeza de que
-nada saiu da máquina, use `local` — a garantia vem do modo, não da sorte.
-
 Para habilitar a nuvem gratuita você precisa de chaves, que são gratuitas nos
 três serviços:
 
 ```bash
-tico keys --groq SUA_CHAVE
+tico keys --groq SUA_CHAVE --gemini SUA_CHAVE --openrouter SUA_CHAVE
 ```
 
 Elas ficam em `~/.tico/config.json`, no seu computador.
@@ -159,9 +187,9 @@ Elas ficam em `~/.tico/config.json`, no seu computador.
 Tudo o que este guia mostra em comandos também se faz pelo aplicativo, menos a
 instalação. Se você não usa terminal, esta seção é a sua.
 
-O aplicativo **não funciona sozinho**: ele conversa com o mesmo programa que o
+O aplicativo **não funciona sozinho**: ele conversa com o mesmo daemon que o
 `tico setup` instalou. Se ele reclamar que o serviço não respondeu, o problema
-está no programa, não nele.
+está no daemon, não no aplicativo.
 
 ### A barra de cima
 
@@ -203,7 +231,7 @@ consulta quando vai decidir algo, não enquanto conversa.
 
 ### Configurações
 
-Abre como janela sobre a conversa, com três grupos:
+Abre como janela sobre a conversa, com dois grupos:
 
 - **Aparência** — tema (claro ou escuro) e idioma. O idioma muda o aplicativo
   inteiro na hora.
@@ -219,11 +247,12 @@ A janela de configurações prende o `Tab` dentro dela enquanto está aberta, e
 devolve o foco ao botão que a abriu quando fecha — você não é jogado de volta
 ao topo da página.
 
+---
 
-## Seus documentos
+## Seus documentos (RAG)
 
 O Tico pode responder a partir de arquivos seus, sem enviá-los para lugar
-nenhum. Isso costuma ser chamado de RAG; na prática é uma busca no seu
+nenhum. Isso costuma ser chamado de RAG; na prática é uma busca local no seu
 próprio índice antes de responder.
 
 ```bash
@@ -240,15 +269,27 @@ acreditar.
 
 ## Onde ficam as suas coisas
 
-Tudo numa pasta só, `~/.tico`:
+Tudo fica numa pasta só, `~/.tico` (ou o caminho definido em `TICO_DATA_DIR`):
 
-| o que | onde | se apagar |
-|---|---|---|
-| modelos baixados | `~/.tico/models` | rebaixáveis com `tico setup` |
-| motor (`llama-server`) | `~/.tico/bin` | rebaixável com `tico setup` |
-| **conversas e índice** | `~/.tico/tico.db` | **não volta** |
-| chaves e preferências | `~/.tico/config.json` | refazível à mão |
-| registros de erro | `~/.tico/logs` | descartável |
+```text
+~/.tico/
+├── models/             # pesos GGUF baixados (rebaixáveis)
+├── bin/                # binário llama-server + manifest.json (rebaixável)
+├── tico.db             # conversas + índice RAG (não volta se apagar!)
+├── config.json         # chaves e preferências
+├── daemon_token        # token bearer quando exposto fora do loopback
+├── chat_history        # histórico do prompt no terminal
+└── logs/
+    └── daemon.log      # log em modo anexação (erros e inicialização)
+```
+
+| O que | Onde | Se apagar |
+| --- | --- | --- |
+| Modelos baixados | `~/.tico/models` | Rebaixáveis com `tico setup` |
+| Motor (`llama-server`) | `~/.tico/bin` | Rebaixável com `tico setup` |
+| **Conversas e índice** | `~/.tico/tico.db` | **Não volta** |
+| Chaves e preferências | `~/.tico/config.json` | Refazível à mão |
+| Registros de erro | `~/.tico/logs` | Descartável |
 
 A distinção importa quando você for liberar espaço: `models` e `bin` ocupam
 gigabytes e voltam com um comando; `tico.db` ocupa kilobytes e não volta.
@@ -264,37 +305,34 @@ tico service uninstall   # remove
 ```
 
 No Windows isso usa a chave `Run` do seu próprio usuário — a mesma que o
-Docker Desktop, o Steam e o Chrome usam. Ela não reinicia o Tico se ele
-quebrar; o agendador de tarefas faria isso, mas pode ser bloqueado por
-política da empresa, e um recurso que às vezes não pode ser registrado é pior
-que um que sempre pode.
+Docker Desktop, o Steam e o Chrome usam — e executa o `tico-daemon` sem piscar
+janela de console. Ela não reinicia o Tico se ele quebrar; o agendador de
+tarefas faria isso, mas pode ser bloqueado por política da empresa, e um
+recurso que às vezes não pode ser registrado é pior que um que sempre pode.
 
-**Desinstale o início automático antes de desinstalar o Tico.** Na outra
-ordem, sobra uma entrada apontando para um programa que não existe mais, e o
-Windows tenta executá-la a cada login, em silêncio.
+> [!CAUTION]
+> **Desinstale o início automático antes de desinstalar o Tico.** Na outra
+> ordem, sobra uma entrada apontando para um programa que não existe mais, e o
+> sistema tenta executá-la a cada login, em silêncio.
 
 ---
 
 ## Quando algo dá errado
 
-**"llama-server: ⚠ Não instalado"** — falta rodar `tico setup`.
-
-**O computador ficou lento durante uma resposta.** Rode `tico doctor` e
-compare a memória livre com o orçamento. Se a máquina ficou com menos memória
-disponível desde o `setup` (outro programa pesado aberto, por exemplo), o
-modelo escolhido na época pode não caber mais. `tico catalog` mostra quais
-cabem agora.
-
-**Nenhum modelo cabe.** É uma resposta legítima, não uma falha: o Tico se
-recusa a lançar algo que vai paginar para o disco. Use `cloud_free` ou libere
-memória.
-
-**O aplicativo de desktop não acha o daemon.** Ele fala com
-`http://127.0.0.1:8000`. Confira com `tico service status`, ou suba na mão com
-`tico serve`.
-
-**Registros de erro** ficam em `~/.tico/logs/daemon.log`. Eles são anexados,
-nunca sobrescritos, então o erro de ontem continua lá depois de um reinício.
+- **"llama-server: ⚠ Não instalado"** — falta rodar `tico setup`.
+- **O computador ficou lento durante uma resposta.** Rode `tico doctor` e
+  compare a memória livre com o orçamento. Se a máquina ficou com menos memória
+  disponível desde o `setup` (outro programa pesado aberto, por exemplo), o
+  modelo escolhido na época pode não caber mais. `tico catalog` mostra quais
+  cabem agora.
+- **Nenhum modelo cabe.** É uma resposta legítima, não uma falha: o Tico se
+  recusa a lançar algo que vai paginar para o disco. Use `cloud_free` (com uma
+  chave gratuita) ou libere memória.
+- **O aplicativo de desktop não acha o daemon.** Ele fala com
+  `http://127.0.0.1:8000`. Confira com `tico service status`, ou suba na mão
+  com `tico serve`.
+- **Registros de erro** ficam em `~/.tico/logs/daemon.log`. Eles são anexados,
+  nunca sobrescritos, então o erro de ontem continua lá depois de um reinício.
 
 ---
 

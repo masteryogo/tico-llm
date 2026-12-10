@@ -1,13 +1,25 @@
-# Tico architecture
+# Tico Architecture
 
-This document is for people changing Tico, not using it. For the latter, see
-the [user guide](user-guide.md).
+This document is for people changing Tico, not using it.
+
+- Want to install and use Tico? See the [User Guide](user-guide.md).
+- Need endpoint payloads, CLI flags or env vars? See the [Technical Reference](reference.md).
 
 *[Leia em português](arquitetura.md)*
 
 It describes decisions and the reasons behind them. Where a reason has gone
 stale, the decision is probably wrong — say so in a pull request rather than
 working around it.
+
+## Contents
+
+- [The constraint everything follows from](#the-constraint-everything-follows-from)
+- [System shape](#system-shape)
+- [Packages](#packages)
+- [HTTP surface](#http-surface)
+- [Decisions worth knowing](#decisions-worth-knowing)
+- [Conventions](#conventions)
+- [Development and releasing](#development-and-releasing)
 
 ---
 
@@ -17,35 +29,24 @@ Tico targets a laptop with 4–8 GB of usable RAM, no Docker, no CUDA toolkit
 and no budget. Every design choice below is downstream of that, and most of
 them would be wrong on a workstation.
 
-The sharpest consequence: **a model that would swap is reported, not
-launched.** Refusing is a feature. On the machines Tico exists for, launching
-anyway does not produce a slow answer — it produces a computer that stops
-responding until the user force-reboots it.
+> [!IMPORTANT]
+> **A model that would swap is reported, not launched.** Refusing is a feature.
+> On the machines Tico exists for, launching anyway does not produce a slow
+> answer — it produces a computer that stops responding until the user
+> force-reboots it.
 
 ---
 
-## Shape
+## System shape
 
-```
-┌─────────────┐   ┌──────────────┐
-│  CLI / TUI  │   │ Desktop app  │   Tauri shell + React
-│ (Python)    │   │ (TS + Rust)  │
-└──────┬──────┘   └──────┬───────┘
-       │ HTTP            │ HTTP
-       └────────┬────────┘
-                ▼
-       ┌──────────────────┐
-       │  daemon (FastAPI)│  127.0.0.1:8000, OpenAI-compatible
-       └────────┬─────────┘
-                │
-        ┌───────┴────────┐
-        ▼                ▼
-┌───────────────┐  ┌──────────────┐
-│ HybridRouter  │  │  SQLite      │  conversations + RAG index (FTS5)
-└───┬───────┬───┘  └──────────────┘
-    ▼       ▼
-llama-server  Cloud Free providers
-(local)       (Groq, Gemini, OpenRouter)
+```mermaid
+flowchart TD
+    CLI["CLI / Textual TUI (Python)"] -->|HTTP| Daemon["Daemon (FastAPI · 127.0.0.1:8000 · OpenAI-compatible)"]
+    Desktop["Desktop app (Tauri v2 + React)"] -->|HTTP| Daemon
+    Daemon --> Router["HybridRouter (local / auto / cloud_free)"]
+    Daemon --> SQLite["SQLite + FTS5 (conversations + RAG index)"]
+    Router --> Local["llama-server (local GGUF)"]
+    Router --> Cloud["Cloud Free providers (Groq, Gemini, OpenRouter)"]
 ```
 
 **The daemon is the only thing that holds state.** Both front ends are
@@ -60,17 +61,20 @@ bug in the daemon's API, not a missing port.
 
 ### `tico_llm/core` — the daemon and everything it needs
 
-| module | responsibility |
-|---|---|
+| Module | Responsibility |
+| --- | --- |
+| `config.py` | Settings model merging defaults, `~/.tico/config.json`, and `TICO_*` / provider env vars. |
+| `errors.py` | Typed core exceptions with stable machine-readable `code` fields and non-empty `describe()`. |
+| `locale.py` | Active language resolution (`TICO_LANG` → system locale). |
 | `hardware.py` | Cross-platform RAM / CPU / GPU detection. The input to every sizing decision. |
 | `catalog.py` | Curated GGUF catalog plus the swap-safe runtime planner (1B to 32B+). |
-| `local_runtime.py` | Downloads and supervises the native `llama-server`. |
-| `router.py` | The hybrid router: `local`, `auto`, `cloud_free`, with 429 rotation. |
+| `local_runtime.py` | Downloads, verifies and supervises the native `llama-server`. |
+| `router.py` | The hybrid router: `local`, `auto`, `cloud_free`, with `429` rotation and local fallback. |
 | `providers.py` | The three free cloud tiers behind one OpenAI-shaped interface. |
 | `server.py` | FastAPI app and the whole HTTP surface. |
 | `storage.py` | SQLite + FTS5 persistence for conversations and the RAG index. |
 | `rag.py` | Local retrieval: BM25 over FTS5, optional embeddings, no PyTorch. |
-| `service.py` | Per-user autostart definitions. |
+| `service.py` | Per-user autostart definitions (systemd user unit, LaunchAgent, Windows `Run` key). |
 | `verify.py` | Integrity checks for every downloaded byte. |
 | `auth.py` | Bearer tokens, required only once the daemon leaves loopback. |
 | `fsguard.py` | Confinement for endpoints that take caller-supplied paths. |
@@ -80,7 +84,8 @@ bug in the daemon's API, not a missing port.
 
 `main.py` is the Typer entry point; `tui_app.py` is the Textual interface and
 `chat_ui.py` the rendering layer under it. `i18n.py` holds both languages,
-`theme.py` the colours and the wordmark.
+`theme.py` the colours and the wordmark, `stream_pacing.py` block-paced
+streaming, and `daemon_entry.py` the windowless `tico-daemon` entry point.
 
 ### `desktop/` — the app
 
@@ -93,7 +98,7 @@ testable by the desktop test suite and stops being shared with the CLI.
 
 ## HTTP surface
 
-```
+```text
 GET    /health
 GET    /api/status
 GET    /api/catalog
@@ -116,9 +121,14 @@ POST   /api/rag/search
 ```
 
 `/v1/chat/completions` being OpenAI-compatible is not a courtesy: it means any
-existing client works against Tico unchanged, and it is why the routing
-decision has to travel in response headers rather than in the body — a body
-field would break the clients the compatibility exists to serve.
+existing client works against Tico unchanged. Routing metadata is therefore
+always exposed in HTTP response headers (`X-Tico-Provider`, `X-Tico-Model`,
+`X-Tico-Mode`, `X-Tico-Fallback`) for standard SDKs, while rich clients (TUI,
+desktop app) can also read the optional `tico` object attached to the JSON
+response or first SSE chunk.
+
+See [Technical Reference](reference.md#http-api) for request schemas, headers,
+and error payloads.
 
 ---
 
@@ -141,7 +151,8 @@ model that fits an empty machine and swaps the real one.
 Tico downloads an executable and multi-gigabyte weights and then runs them.
 `verify.py` applies, in order:
 
-1. **Pinned digests** — a `ModelSpec` may carry a known SHA-256.
+1. **Pinned digests** — a `ModelSpec` carries a known SHA-256 and pinned
+   `hf_revision` commit SHA.
 2. **Upstream digests** — HuggingFace serves the LFS object's SHA-256 in
    `X-Linked-Etag`; it is compared against what was actually written.
 3. **Trust on first use** — binaries have no published checksum, so the first
@@ -231,16 +242,17 @@ measured.
 
 ---
 
-## Development
+## Development and releasing
 
 ```bash
 uv sync --all-extras
-uv run pytest -q                 # 164 tests
+uv run pytest -q
 uv run ruff check tico_llm tests scripts
 uv run python scripts/check_version_sync.py
 
 cd desktop
 npm ci && npm run typecheck && npm run lint && npm test && npm run build
+cd src-tauri && cargo test --lib
 ```
 
 Tests run under `TICO_LANG=en` in CI so assertions never depend on the

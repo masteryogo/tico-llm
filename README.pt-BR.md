@@ -5,42 +5,50 @@ dimensiona o modelo pela RAM livre para nunca cair em swap, serve tudo atrás de
 uma API compatível com a OpenAI, e só recorre às camadas gratuitas de nuvem se
 você deixar.
 
-*[Read in English](README.md)*
-
 [![CI](https://github.com/masteryogo/tico-llm/actions/workflows/ci.yml/badge.svg)](https://github.com/masteryogo/tico-llm/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
+[![Docs Português](https://img.shields.io/badge/DOCS-Portugu%C3%AAs-0f766e?style=for-the-badge&labelColor=2d2d2d)](docs/guia-do-usuario.md)
+[![English Docs](https://img.shields.io/badge/DOCS-English-0f766e?style=for-the-badge&labelColor=2d2d2d)](README.md)
+
 ## Documentação
 
-- **[Guia do usuário](docs/guia-do-usuario.md)** - instalação, os três modos,
-  seus próprios documentos, onde ficam seus arquivos e o que fazer quando algo
-  quebra. Escrito para quem não sabe de antemão o que é um GGUF.
-- **[Arquitetura](docs/arquitetura.md)** - o formato do sistema, a superfície
-  HTTP e as razões por trás das decisões que parecem estranhas de fora.
+| Guia | Público | O que cobre |
+| --- | --- | --- |
+| **[Guia do usuário](docs/guia-do-usuario.md)** ([EN](docs/user-guide.md)) | Usuários finais | Instalação, modos de roteamento, app desktop, RAG, arquivos locais, solução de problemas |
+| **[Referência técnica](docs/referencia.md)** ([EN](docs/reference.md)) | Integradores e devs | API HTTP, headers, códigos de erro, flags da CLI, variáveis de ambiente |
+| **[Arquitetura](docs/arquitetura.md)** ([EN](docs/architecture.md)) | Contribuidores | Formato do sistema, decisões de projeto, convenções, processo de release |
+| **[Contribuindo](CONTRIBUTING.md)** | Contribuidores | Ambiente dev, testes, toolchains Rust no Windows, i18n, adição de modelos |
+| **[Segurança](SECURITY.md)** | Operadores e pesquisadores | Fronteiras de confiança, hardening, reporte de vulnerabilidades |
 
 ---
 
-## Por que ele existe
+## Por que o Tico existe
 
 Quase todo guia de "rodar LLM local" pressupõe uma workstation. O Tico
 pressupõe o contrário: um notebook com 4–8 GB de RAM utilizável, sem Docker,
 sem CUDA Toolkit e com orçamento zero. Ele mede o que a máquina realmente tem e
 escolhe o maior modelo que cabe **com o sistema operacional ainda respirando**.
 
-- **Sem swap, por construção.** Lê RAM total/disponível, recursos de CPU
-  (AVX2/AVX-512) e VRAM da GPU, trava o `ctx_size` e quantiza o KV cache
-  (`Q8_0`/`Q4_0` com Flash Attention) para o modelo caber num orçamento seguro.
-  Um modelo que pagina para disco é reportado, não executado.
+> [!IMPORTANT]
+> **Garantia anti-swap.** O Tico mede a RAM disponível (não a total), recursos
+> de CPU (AVX2/AVX-512) e VRAM da GPU, trava o `ctx_size` e quantiza o KV cache
+> (`Q8_0`/`Q4_0` com Flash Attention) para o modelo caber num orçamento seguro.
+> **Um modelo que paginaria para disco é reportado, não executado.**
+
 - **Sem Docker, sem toolchain.** Baixa um binário `llama-server` pré-compilado
   para a sua plataforma e backend (CPU / Vulkan / CUDA / Metal), mais os pesos
   GGUF. Builds CUDA já trazem o cuDART correspondente, dispensando o Toolkit.
 - **Sua máquina primeiro, nuvem só se você pedir.** `local` nunca sai do
-  dispositivo. `auto` e `cloud_free` tentam as camadas gratuitas (Groq → Gemini
-  → OpenRouter `:free`) e voltam ao local em `429`. Toda resposta diz qual motor
-  respondeu.
+  dispositivo. `auto` e `cloud_free` tentam as camadas gratuitas configuradas
+  (Groq → Gemini → OpenRouter `:free`, rotacionando em `429`) e sempre voltam
+  ao `local` como contingência. Sem chaves de nuvem configuradas, o Tico fica
+  100% local. Toda resposta diz qual motor respondeu.
 - **RAG sem PyTorch.** SQLite FTS5 com BM25 (com suporte a acentuação), mais
   embeddings opcionais servidos pelo próprio `llama-server`.
+
+---
 
 ## Instalação
 
@@ -60,13 +68,29 @@ Para experimentar sem instalar nada permanente:
 uvx --from tico-llm tico doctor
 ```
 
+Em seguida, rode a configuração guiada:
+
+```bash
+tico setup
+```
+
+O `tico setup` vai:
+1. Medir o hardware (RAM disponível, recursos de CPU, VRAM) e calcular o orçamento anti-swap.
+2. Baixar o binário `llama-server` compatível e registrar seu digest SHA-256.
+3. Baixar e verificar os pesos GGUF recomendados (com retomada).
+4. Opcionalmente registrar o início automático do daemon no login.
+
 ### App desktop
 
 Os instaladores para Linux, macOS e Windows são anexados a cada
 [release](https://github.com/masteryogo/tico-llm/releases). O app é uma casca
-em volta do daemon e **não** embute Python, então instale o CLI acima e rode
-`tico setup` antes. Os instaladores não são assinados, então o SmartScreen do
-Windows e o Gatekeeper do macOS vão avisar na primeira execução.
+Tauri v2 + React em volta do daemon e **não** embute Python, então instale o
+CLI acima e rode `tico setup` antes.
+
+> [!NOTE]
+> Os instaladores ainda não são assinados digitalmente, então o SmartScreen do
+> Windows (*Mais informações* → *Executar assim mesmo*) e o Gatekeeper do macOS
+> (botão direito → *Abrir*) vão avisar na primeira execução.
 
 ### A partir do código-fonte
 
@@ -76,38 +100,52 @@ cd tico-llm
 uv venv && uv pip install -e ".[docs,dev]"
 ```
 
+---
+
 ## Começo rápido
 
 ```bash
 tico doctor     # o que esta máquina aguenta, e por quê
 tico setup      # baixa o llama-server + o GGUF recomendado
-tico chat       # comece a conversar (ele sobe o daemon sozinho)
+tico            # comece a conversar (ele sobe o daemon sozinho)
 ```
 
-É esse o caminho feliz inteiro. O `chat` inicia o daemon automaticamente, então
-você não precisa de um segundo terminal.
+Sem argumentos, `tico` abre a TUI interativa e inicia o daemon automaticamente,
+então você não precisa de um segundo terminal. Para uma pergunta única ou
+entrada via pipe:
 
-### Os demais comandos
+```bash
+tico chat "explique quantização q4 em duas frases"
+cat erro.log | tico chat "o que causou este erro?"
+```
+
+### Comandos da CLI
 
 | Comando | O que faz |
 | --- | --- |
-| `tico doctor` | Relatório de hardware, modelo recomendado, status dos provedores |
+| `tico` / `tico chat [prompt]` | TUI interativa, ou resposta única (aceita stdin) |
+| `tico doctor` | Relatório de hardware, recomendação anti-swap, status dos provedores |
 | `tico catalog` | Todos os modelos curados e quais cabem sem swap |
 | `tico setup [modelo]` | Baixa o binário do runtime e os pesos |
-| `tico pull <modelo>` | Baixa um modelo específico (com retomada) |
+| `tico pull <modelo>` | Baixa um modelo específico (com retomada e verificação SHA-256) |
 | `tico mode <auto\|local\|cloud_free>` | Define o modo de roteamento padrão |
-| `tico keys --groq ... --gemini ... --openrouter ...` | Salva chaves gratuitas |
+| `tico keys --groq ... --gemini ... --openrouter ...` | Salva chaves gratuitas de nuvem |
 | `tico serve` | Sobe o daemon compatível com OpenAI |
-| `tico chat [prompt]` | TUI interativa, ou uma resposta única |
-| `tico service install` | Sobe o daemon a cada login |
-| `tico rag add <caminho>` | Indexa arquivos no RAG local |
-| `tico rag list` / `rag search <consulta>` | Inspeciona e consulta o índice |
+| `tico service install\|status\|uninstall` | Gerencia o início automático por usuário |
+| `tico rag add <caminho>` | Indexa arquivos ou pastas no RAG local |
+| `tico rag list` / `tico rag search <consulta>` | Inspeciona e consulta o índice RAG local |
+| `tico version` / `tico --version` / `-V` | Exibe a versão e encerra |
+
+Veja a [Referência técnica](docs/referencia.md#referência-da-cli) para todas
+as flags e opções.
+
+---
 
 ## Início automático
 
 O `tico setup` oferece o registro do início automático no final, então você
-roda o setup uma vez só e o Tico passa a estar sempre disponível. Dá para fazer
-depois também:
+roda o setup uma vez só e o Tico passa a estar sempre disponível. Também dá
+para gerenciar depois:
 
 ```bash
 tico service install     # sobe a cada login
@@ -124,7 +162,7 @@ como root/SYSTEM não teria nenhum dos dois — por isso o início é no login.
 | --- | --- | --- |
 | Linux | `~/.config/systemd/user/tico.service` | `systemctl --user` |
 | macOS | `~/Library/LaunchAgents/dev.tico.daemon.plist` | `launchctl` |
-| Windows | uma tarefa chamada `Tico Daemon` | Agendador de Tarefas |
+| Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`Tico`) | Chave `Run` do usuário (`tico-daemon`, sem janela de console) |
 
 No Linux, use `--linger` se quiser o daemon no ar antes de qualquer login, em
 uma máquina sem monitor que você acessa pela rede:
@@ -133,17 +171,22 @@ uma máquina sem monitor que você acessa pela rede:
 tico service install --linger   # roda loginctl enable-linger
 ```
 
-**O custo disso é baixo.** O início automático sobe o daemon FastAPI, que é um
-processo pequeno; o `llama-server` e os vários GB de pesos continuam sendo
-carregados sob demanda, na primeira requisição que de fato precise do modelo
-local.
+> [!TIP]
+> **O custo disso é baixo.** O início automático sobe apenas o daemon FastAPI,
+> que é um processo leve; o `llama-server` e os vários GB de pesos continuam
+> sendo carregados sob demanda, na primeira requisição que de fato precise do
+> modelo local.
 
-Uma ressalva no Windows: o Agendador encerra a tarefa com `TerminateProcess`,
-que não entrega sinal algum capturável pelo Python, então o daemon não executa
-seu caminho de encerramento e o `llama-server` pode ficar para trás. O Tico
-detecta e limpa esse resíduo no próximo início, usando o PID registrado mais
-uma verificação de que o processo é mesmo um `llama-server` dentro do seu
-diretório de dados.
+> [!NOTE]
+> No Windows, a chave `Run` não é bloqueada por política de grupo ou MDM (ao
+> contrário do Agendador de Tarefas), e o `tico-daemon` roda no subsistema GUI
+> para nenhuma janela de console piscar no login (os logs vão para
+> `~/.tico/logs/daemon.log`). A contrapartida é que o Windows não reinicia o
+> daemon automaticamente após uma queda. O `llama-server` fica associado a um
+> Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), então o kernel o
+> encerra automaticamente se o daemon sair ou cair.
+
+---
 
 ## Use como endpoint OpenAI
 
@@ -161,14 +204,22 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
-As respostas trazem os headers `X-Tico-Provider`, `-Model`, `-Mode` e
-`-Fallback`, além de um objeto `tico` no corpo JSON — você sempre sabe se
-a resposta veio da sua GPU ou de uma camada gratuita de nuvem.
+As respostas trazem os headers `X-Tico-Provider`, `X-Tico-Model`, `X-Tico-Mode`
+e `X-Tico-Fallback`, além de um objeto `tico` no corpo JSON (ou no primeiro
+chunk SSE em streaming) — você sempre sabe se a resposta veio da sua máquina ou
+de uma camada gratuita de nuvem.
+
+Os contratos completos de endpoints, parâmetros de RAG e códigos de erro estão
+em [docs/referencia.md](docs/referencia.md).
+
+---
 
 ## Modelo de segurança
 
-O daemon lê arquivos locais, inicia processos e guarda chaves de API. Leia isto
-antes de expô-lo.
+> [!WARNING]
+> O daemon lê arquivos locais, inicia subprocessos e guarda chaves de API.
+> Leia esta seção e [SECURITY.md](SECURITY.md) antes de vinculá-lo a um
+> endereço fora do loopback.
 
 - **Loopback é a fronteira de confiança.** Em `127.0.0.1`, o daemon aceita
   requisições sem autenticação: quem chama já é usuário local. Em qualquer
@@ -180,8 +231,9 @@ antes de expô-lo.
 - **Downloads são verificados.** Arquivos GGUF são conferidos contra o SHA-256
   fixado no catálogo ou contra o digest que o HuggingFace anuncia; divergência
   descarta o arquivo. O pacote do `llama-server` não tem checksum publicado,
-  então seu digest é registrado no primeiro download e uma mudança posterior é
-  recusada em vez de executada. `--allow-unverified` é a saída explícita.
+  então seu digest é registrado no primeiro download (`bin/manifest.json`) e
+  uma mudança posterior é recusada em vez de executada. `--allow-unverified` é
+  a saída explícita.
 - **Arquivos compactados.** A extração rejeita travessia de caminho e usa o
   filtro `data` do tar, que bloqueia symlinks que escapam, device nodes e bits
   setuid.
@@ -193,29 +245,52 @@ antes de expô-lo.
 
 Encontrou uma vulnerabilidade? Veja [SECURITY.md](SECURITY.md).
 
+---
+
 ## Configuração
 
 As preferências ficam em `~/.tico/config.json` e podem ser sobrescritas
-por variáveis de ambiente.
+por variáveis de ambiente:
 
 | Variável | Efeito |
 | --- | --- |
 | `TICO_DATA_DIR` | Move modelos, binários, banco e config para outro lugar |
-| `TICO_AUTH_TOKEN` | Token Bearer do daemon (prevalece sobre o arquivo) |
+| `TICO_AUTH_TOKEN` | Token Bearer do daemon (prevalece sobre `~/.tico/daemon_token`) |
 | `TICO_RAG_ROOTS` | Raízes autorizadas de ingestão, separadas pelo separador do SO |
 | `TICO_LLAMA_BIN` | Usa o seu próprio build do `llama-server` |
 | `TICO_LANG` | Idioma da CLI: `en` ou `pt-BR` (padrão: locale do sistema) |
-| `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | Contingência na nuvem |
+| `GROQ_API_KEY` | Contingência gratuita na nuvem (Groq) |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Contingência gratuita na nuvem (Google Gemini) |
+| `OPENROUTER_API_KEY` | Contingência gratuita na nuvem (OpenRouter `:free`) |
+
+### Estrutura interna
+
+Tudo o que o Tico armazena fica em `~/.tico/` (ou em `TICO_DATA_DIR`):
+
+```text
+~/.tico/
+├── config.json         # Modo de roteamento, preferências e chaves (0600 em POSIX)
+├── daemon_token        # Token Bearer gerado para binds fora de loopback (0600)
+├── tico.db             # Banco SQLite: conversas + índice RAG FTS5
+├── chat_history        # Histórico do prompt no terminal
+├── bin/
+│   ├── llama-server    # Binário do runtime baixado
+│   └── manifest.json   # Digest SHA-256 (TOFU) do pacote do runtime
+├── models/             # Pesos GGUF baixados (rebaixáveis)
+└── logs/
+    └── daemon.log      # Log em modo anexação (stdout/stderr do daemon)
+```
+
+---
 
 ## Sessão de chat no terminal
 
-A sessão interativa usa uma TUI em fluxo: a resposta não vem dentro de uma
-caixa, mas marcada na margem (`▌`). O cabeçalho é uma linha. O composer fica
-fixo no rodapé e se apaga ao enviar, então o transcript guarda uma linha por
-turno:
+`tico` (ou `tico chat`) abre uma TUI Textual em fluxo: a resposta não vem
+dentro de uma caixa, mas marcada na margem (`▌`). O composer fica fixo no
+rodapé e se apaga ao enviar, então o transcript guarda uma linha por turno:
 
-```
-Tico v0.2.0 • /help para comandos
+```text
+Tico v0.3.2 • /help para comandos
 
 ❯ o que é quantização q4?
 
@@ -239,19 +314,22 @@ sempre, use `tico -v chat`.
 | `/` | Abre o menu de comandos com autocompletar |
 | `@` | Completa caminhos de arquivo (útil com `/rag add`) |
 | `\` no fim da linha | Continua a mensagem na linha seguinte |
-| `Ctrl+C` | Interrompe a geração em andamento, sem encerrar a sessão |
-| `Ctrl+D` ou `/sair` | Encerra a sessão |
+| `Ctrl+M` | Abre o seletor de modelos |
+| `Ctrl+B` | Alterna a barra lateral (hardware, RAG, conversas) |
+| `Ctrl+N` | Inicia uma nova conversa |
+| `Ctrl+L` | Limpa o transcript |
+| `F1` | Abre a ajuda |
+| `Esc` | Interrompe a geração ou fecha modais |
+| `Ctrl+Q` / `Ctrl+D` | Encerra a sessão |
 
 A status line mostra `ctx N%` — quanto da janela de contexto a conversa já
 ocupa. Fica amarela a partir de 70% e vermelha a partir de 90%, antes de a
 conversa começar a perder o próprio início. Use `/new` para recomeçar. Digite
 `/help` para a lista completa de comandos.
 
-> **Nota:** a superfície de comandos (`--help`, erros, tabelas) está traduzida;
-> as strings da sessão interativa ainda são só em português. Veja
-> [CONTRIBUTING.md](CONTRIBUTING.md#translating-the-interactive-session).
+---
 
-## App Desktop
+## App desktop (desenvolvimento)
 
 Um cliente Tauri v2 + React vive em `desktop/`. Ele resolve o daemon pelo shell
 em Rust, confirma que quem responde na porta é realmente o Tico antes de
@@ -267,6 +345,8 @@ Pré-requisitos: Node.js 20+, Rust, um toolchain C e um runtime de webview. Veja
 [CONTRIBUTING.md](CONTRIBUTING.md#desktop-app) — a escolha do toolchain Rust no
 Windows não é óbvia.
 
+---
+
 ## Tico, o mascote
 
 <img src="mascot/assets/tico.png" width="320" alt="Tico, o mascote do Tico">
@@ -275,7 +355,7 @@ Windows não é óbvia.
 chama a nuvem quando precisa. Ele é um seixo de bolso desenhado em Block
 Elements (`U+2580–U+259F`), então aparece igual no terminal e nos assets:
 
-```
+```text
  ▄▄▄     ▄▄▄     ▄▄▄
 ██ ██   ██▄██   █   █
  ▀▀▀     ▀▀▀     ▀▀▀
@@ -292,14 +372,16 @@ era sobre largura de traço, não sobre ter marca: traço de uma coluna é
 justamente o que funde, e duas colunas continuam separáveis em qualquer
 tamanho de fonte sensato. Terminal estreito continua recebendo a linha única.
 
+---
+
 ## Desenvolvimento
 
 ```bash
 pytest                            # suíte de testes Python
-ruff check tico_llm tests        # lint
+ruff check tico_llm tests scripts # lint
 python scripts/check_version_sync.py
 
-cd desktop && npm run typecheck && npm run lint && npm run build
+cd desktop && npm run typecheck && npm run lint && npm test && npm run build
 cd desktop/src-tauri && cargo test --lib
 ```
 

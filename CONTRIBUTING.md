@@ -11,7 +11,8 @@ comfortable with. Code, comments and commit messages are in English.
 
 - **Open an issue before a large change.** Small fixes can go straight to a PR.
 - **Every change keeps the suite green.** `pytest`, `ruff`, and — if you touched
-  `desktop/` — `npm run typecheck`, `npm run lint` and `cargo test`.
+  `desktop/` — `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
+  and `cargo test`.
 - **Behaviour changes need a test.** Especially anything touching memory
   budgeting, routing, authentication or downloads.
 - **Do not widen the security surface silently.** See
@@ -35,9 +36,10 @@ ruff check tico_llm tests scripts
 python scripts/check_version_sync.py
 ```
 
-`check_version_sync.py` exists because the version lives in `pyproject.toml`
-but the Tauri app repeats it in three manifests that nothing else keeps in
-step. Bump all of them together.
+`check_version_sync.py` exists because the version lives in `pyproject.toml`,
+three desktop manifests (`desktop/package.json`, `desktop/src-tauri/tauri.conf.json`,
+`desktop/src-tauri/Cargo.toml`), and two lockfiles (`uv.lock`,
+`desktop/src-tauri/Cargo.lock`). Bump all of them together.
 
 ## Desktop app
 
@@ -52,6 +54,7 @@ npm run tauri dev
 ```bash
 npm run typecheck        # tsc --noEmit
 npm run lint             # eslint, zero warnings allowed
+npm test                 # desktop unit, contrast, and i18n key tests
 npm run build            # tsc && vite build
 cd src-tauri && cargo test --lib
 ```
@@ -88,13 +91,14 @@ command line tools. See the
 
 ## Project layout
 
-```
+```text
 tico_llm/core/      Daemon, routing, hardware detection, runtime, RAG, storage
 tico_llm/cli/       Typer CLI, chat UI, Textual TUI, message catalog
-desktop/src/         React frontend
-desktop/src-tauri/   Rust shell: daemon discovery and supervision
-tests/               pytest suite
-scripts/             Repository maintenance helpers
+desktop/src/        React frontend
+desktop/src-tauri/  Rust shell: daemon discovery and supervision
+docs/               Bilingual user guide, technical reference, and architecture
+tests/              pytest suite
+scripts/            Repository maintenance helpers (version sync, model digests)
 ```
 
 A rule worth knowing: **`tico_llm/core/` is a library**. It raises typed
@@ -116,7 +120,9 @@ ui.render_error(t("setup.model_not_found_title"), t("setup.model_not_found_detai
 
 Rules:
 
-- Both catalogs must have **identical key sets**. A test enforces this.
+- Both catalogs must have **identical key sets** and no unused orphan keys.
+  Automated tests enforce both (`pytest` for the CLI; `copyKeysAreUsed.test.mjs`
+  for the desktop).
 - Use named placeholders (`{model_id}`), never positional or f-string splicing —
   word order differs between languages.
 - Adding a language means adding a dictionary and extending `Locale`. Please
@@ -124,20 +130,6 @@ Rules:
   reads worse than a consistent English UI.
 
 Test either language with `TICO_LANG=en` or `TICO_LANG=pt-BR`.
-
-### Translating the interactive session
-
-**This is open, and a good first contribution.** The command surface
-(`tico --help`, errors, tables) is translated. The interactive chat session
-is not: `tico_llm/cli/chat_ui.py` and `tico_llm/cli/tui_*.py` still hold their
-Brazilian Portuguese strings inline — roughly 240 of them, most spliced into
-f-strings alongside Rich markup.
-
-It was left out of the initial pass deliberately: a bulk find-and-replace there
-produces a UI that compiles, passes tests, and looks broken, because the markup
-and the copy are interleaved and there is no visual test. Please migrate it in
-small, reviewable chunks — one screen or one command group per PR — and include
-a screenshot of both languages.
 
 ## Security-sensitive areas
 
@@ -169,8 +161,9 @@ If you believe you have found a vulnerability, do not open a public issue — se
 Entries live in `tico_llm/core/catalog.py`. Please include the architecture
 fields (`n_layers`, `n_kv_heads`, `head_dim`, `max_context`) — they are used for
 exact KV-cache memory estimation, and a wrong value makes the anti-swap
-guarantee lie. Pin `hf_revision` to a commit SHA and set `sha256` when you can:
-`main` is a mutable ref, and the same URL can serve different weights later.
+guarantee lie. Pin `hf_revision` to a commit SHA and set `sha256` — you can
+resolve and verify both against the HuggingFace API with
+`python scripts/sync_model_digests.py --check`.
 
 ## Code of conduct
 

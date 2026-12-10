@@ -7,12 +7,13 @@ fixes.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | ✅ |
-| < 0.1 | ❌ |
+| 0.3.x | ✅ |
+| < 0.3 | ❌ |
 
 ## Reporting a vulnerability
 
-**Please do not open a public issue for a security problem.**
+> [!WARNING]
+> **Please do not open a public issue for a security problem.**
 
 Use GitHub's private vulnerability reporting:
 [Report a vulnerability](https://github.com/masteryogo/tico-llm/security/advisories/new).

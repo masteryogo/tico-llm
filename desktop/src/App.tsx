@@ -23,7 +23,6 @@ import { RowMenu } from "./components/RowMenu";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { diskUsedGb, formatGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
-import { ContextPanel } from "./components/ContextPanel";
 import { MessageTurn } from "./components/MessageTurn";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
 import {
@@ -36,6 +35,17 @@ import {
   SearchIcon,
   TrashIcon,
 } from "./icons";
+
+/** Drop Tico's own provider prefix, as the settings list does: naming the app
+ *  beside the app's own tools says nothing. */
+function toolLabel(name: string): string {
+  return name.startsWith("tico-") ? name.slice("tico-".length) : name;
+}
+
+/** The first non-empty line of a result, to stand for it in one row. */
+function previewLine(preview: string): string {
+  return preview.split("\n").find((line) => line.trim())?.trim() ?? "";
+}
 
 //: "providers" left when settings became a dialog: a dialog is not a
 //: destination, so it cannot be a value of whatever screen is showing.
@@ -636,6 +646,61 @@ export default function App() {
                   <div className="turn-stream">
                     {messages.map((m, idx) =>
                       <div key={idx}>
+                        {/* The trace sits above the answer because that is when
+                            it happened, and because it kept the per-message
+                            actions from being the last thing in the turn. */}
+                        {m.tool_steps && m.tool_steps.length > 0 && (
+                          <ol className="tool-trace">
+                            {m.tool_steps.map((s, i) => {
+                              const state = !s.executed
+                                ? "denied"
+                                : s.is_error
+                                  ? "failed"
+                                  : "ok";
+                              const status =
+                                state === "ok"
+                                  ? copy.toolRun.ran
+                                  : state === "failed"
+                                    ? copy.toolRun.failed
+                                    : copy.toolRun.denied;
+                              return (
+                                <li key={i} className="tool-trace-step" data-state={state}>
+                                  <details>
+                                    <summary className="tool-trace-summary">
+                                      <span className="tool-trace-name">
+                                        {toolLabel(s.tool)}
+                                      </span>
+                                      <span className="tool-trace-said">
+                                        {/* On success this word is for screen
+                                            readers only: the marker says it. */}
+                                        <span className="tool-trace-status">{status}</span>
+                                        {state !== "denied" &&
+                                          previewLine(s.content_preview)}
+                                      </span>
+                                    </summary>
+                                    <div className="tool-trace-detail">
+                                      {s.arguments_keys.length > 0 && (
+                                        <p className="tool-trace-args">
+                                          {copy.toolRun.received(
+                                            s.arguments_keys.join(", "),
+                                          )}
+                                        </p>
+                                      )}
+                                      {s.content_preview && (
+                                        <pre className="tool-trace-preview">
+                                          {s.content_preview}
+                                        </pre>
+                                      )}
+                                      {state !== "ok" && (
+                                        <p className="tool-trace-reason">{s.reason}</p>
+                                      )}
+                                    </div>
+                                  </details>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                        )}
                         <MessageTurn
                           copy={copy}
                           message={m}
@@ -643,24 +708,6 @@ export default function App() {
                           sending={sending}
                           holding={holding}
                         />
-                        {m.tool_steps && m.tool_steps.length > 0 && (
-                          <ul className="tool-steps">
-                            {m.tool_steps.map((s, i) => (
-                              <li
-                                key={i}
-                                className={
-                                  s.executed ? "tool-step" : "tool-step tool-step-denied"
-                                }
-                              >
-                                <span className="tool-step-name">{s.tool}</span>
-                                <span className="tool-step-meta">
-                                  {s.access} ·{" "}
-                                  {s.executed ? copy.toolRun.ran : copy.toolRun.denied}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
                       </div>
                     )}
                     <div ref={endRef} />
@@ -948,8 +995,6 @@ export default function App() {
 
         {tab === "chat" && (
           <>
-            <ContextPanel copy={copy} documents={documents} useRag={useRag} />
-
             <Composer
               copy={copy}
               composerRef={composerRef}

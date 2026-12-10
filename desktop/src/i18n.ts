@@ -136,6 +136,8 @@ export interface UiCopy {
   toolRun: {
     ran: string;
     denied: string;
+    failed: string;
+    received: (keys: string) => string;
     approvalTitle: string;
     approvalBody: (tool: string) => string;
     reason: string;
@@ -389,6 +391,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     toolRun: {
       ran: "usou",
       denied: "negada",
+      failed: "falhou",
+      received: (keys) => `recebeu ${keys}`,
       approvalTitle: "Permitir ferramenta?",
       approvalBody: (tool) => `O modelo quer executar ${tool}.`,
       reason: "Motivo",
@@ -665,6 +669,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     toolRun: {
       ran: "ran",
       denied: "denied",
+      failed: "failed",
+      received: (keys) => `received ${keys}`,
       approvalTitle: "Allow tool?",
       approvalBody: (tool) => `The model wants to run ${tool}.`,
       reason: "Reason",

@@ -1960,45 +1960,6 @@ textarea {
   color: var(--muted);
 }
 
-/* Context panel: two facts kept apart on purpose - how many documents are
-   indexed belongs to the library, whether they are consulted belongs to this
-   conversation, and the second can be false while the first is large. */
-.context-panel {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0 28px 6px;
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  border: 1px solid var(--hairline);
-}
-
-.context-panel-on {
-  background: var(--accent-tint);
-  border-color: var(--accent-ring);
-}
-
-.context-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.context-panel-on .context-state {
-  color: var(--accent);
-}
-
-.context-names {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-}
-
 /* Floating composer */
 .composer-wrap {
   flex-shrink: 0;
@@ -2604,31 +2565,153 @@ textarea {
 }
 
 /* Tool-use activity shown under an assistant turn. */
-.tool-steps {
+/* The run trace: what the model did on this machine before it answered.
+ *
+ * The permission system is only worth having if its record is legible, and the
+ * chips here before were not: four calls to the same tool drew four identical
+ * rows reading "tico-search_docs    read · usou", with the meta shoved to the
+ * far edge by space-between. Argument VALUES never leave the daemon, so the
+ * result preview is the one thing that tells two calls apart - which is why it
+ * gets the width, and why each row opens to the whole of it.
+ *
+ * Those rules also named three tokens that do not exist (--safe, --surface-2,
+ * --mono), so every one fell through to a hardcoded fallback and the component
+ * ignored the theme in both modes. Everything below is on the lexicon.
+ */
+.tool-trace {
   list-style: none;
-  margin: 0.25rem 0 0.75rem 2.5rem;
+  margin: 0 0 10px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--hairline);
+}
+
+.tool-trace-step {
+  position: relative;
+}
+
+/* The marker rides the rail; its fill is the status, so a successful step
+   needs no word beside it. */
+.tool-trace-step::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tool-trace-step[data-state="failed"]::before {
+  background: var(--warn);
+}
+
+.tool-trace-step[data-state="denied"]::before {
+  background: var(--canvas-bg);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.tool-trace-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-trace-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-trace-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tool-trace-name {
+  flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  transition: color var(--ease);
+}
+
+.tool-trace-summary:hover .tool-trace-name {
+  color: var(--ink);
+}
+
+.tool-trace-said {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Success is the quiet case: the word stays for screen readers only. */
+.tool-trace-step[data-state="ok"] .tool-trace-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
   padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.tool-trace-step[data-state="failed"] .tool-trace-status {
+  margin-right: 6px;
+  color: var(--warn);
+}
+
+.tool-trace-step[data-state="denied"] .tool-trace-status {
+  color: var(--muted);
+}
+
+.tool-trace-detail {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 6px;
+  margin: 2px 0 10px;
 }
-.tool-step {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  font-size: 0.8rem;
-  padding: 0.2rem 0.5rem;
-  border-left: 2px solid var(--safe, #3a9);
-  background: var(--surface-2, rgba(127, 127, 127, 0.08));
-  border-radius: 0 4px 4px 0;
+
+.tool-trace-args,
+.tool-trace-reason {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
-.tool-step-denied {
-  border-left-color: var(--warn, #c73);
-  opacity: 0.8;
+
+.tool-trace-preview {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.tool-step-name {
-  font-family: var(--mono, ui-monospace, monospace);
+
+/* The one motion here answers a click, and nothing else moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .tool-trace-step details[open] .tool-trace-detail {
+    animation: tool-trace-open 140ms ease;
+  }
 }
-.tool-step-meta {
-  color: var(--muted, #888);
+
+@keyframes tool-trace-open {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
 }

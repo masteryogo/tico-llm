@@ -21,6 +21,9 @@ from tico_llm.core.storage import PocketStorage
 
 
 class StubLocalRuntime:
+    #: Class-level so a test can flip it without rebuilding the stub.
+    embed_running = False
+
     def __init__(self, settings: TicoSettings) -> None:
         self.settings = settings
         self.is_ready = True

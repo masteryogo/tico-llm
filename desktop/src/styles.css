@@ -1395,34 +1395,48 @@ textarea {
 .provenance-engine {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  font-size: 11.5px;
-  font-weight: 600;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
-.engine-pip-local {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
+.provenance-mark {
+  display: block;
+  height: 14px;
+  width: auto;
+  color: var(--accent);
 }
 
-.engine-pip-cloud {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
+/* The mark breathes while the answer is written, and settles when it is done. */
+.provenance-mark-working {
+  animation: mark-breathe 1.4s ease-in-out infinite;
 }
 
+@keyframes mark-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.88);
+  }
+}
+
+/* Method and score on a document-search hit. */
 .provenance-mono {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Named only when the answer left the machine; the local engine is just Tico. */
+.provenance-cloud {
+  font-size: 11.5px;
   color: var(--muted);
 }
 
@@ -2351,3 +2365,25 @@ textarea {
   font-weight: 600;
 }
 
+
+/* Models that already cost disk say so, and offer the way to get it back. */
+.tag-installed {
+  margin-top: 6px;
+}
+
+.cell-action {
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* A provider row that leads to its key field. */
+.ledger-row-action {
+  cursor: pointer;
+}
+
+.ledger-row-action:hover,
+.ledger-row-action:focus-visible {
+  background: var(--accent-tint, rgba(45, 212, 191, 0.08));
+  outline: none;
+}

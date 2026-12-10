@@ -258,7 +258,9 @@ class AssistantTurnWidget(Vertical):
     def _render_header(self, pacing_frame: str = "") -> None:
         provider, model, fallback = self._engine
         txt = Text("▌ ", style="bold #3fb950" if provider == "local" else "bold #58a6ff")
-        txt.append(provider, style="bold #3fb950" if provider == "local" else "bold #58a6ff")
+        # "local" is the wire name for our own engine; the person sees the product.
+        shown = "tico" if provider == "local" else provider
+        txt.append(shown, style="bold #3fb950" if provider == "local" else "bold #58a6ff")
         if model:
             txt.append(f" · {model}", style="bold #e6eaf2")
         if fallback:

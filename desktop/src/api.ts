@@ -111,6 +111,8 @@ export interface CatalogItem {
   model: ModelSpec;
   plan: ModelRuntimePlan;
   downloaded: boolean;
+  /** Real bytes on disk, counting an interrupted download's .part. */
+  disk_bytes: number;
   recommended: boolean;
 }
 
@@ -230,6 +232,11 @@ export const api = {
       body: JSON.stringify({ model_id: model_id ?? null, auto_download }),
     }),
   stopLocal: () => jsonFetch<RuntimeStatus>("/api/local/stop", { method: "POST" }),
+  deleteModel: (model_id: string) =>
+    jsonFetch<{ model_id: string; freed_bytes: number }>(
+      `/api/local/models/${encodeURIComponent(model_id)}`,
+      { method: "DELETE" },
+    ),
   updateConfig: (patch: Record<string, unknown>) =>
     jsonFetch<PublicConfig>("/api/config", {
       method: "PATCH",

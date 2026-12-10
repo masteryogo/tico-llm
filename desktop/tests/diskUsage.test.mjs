@@ -22,3 +22,15 @@ test("embeddings count even though the picker hides them", () => {
 test("an empty catalogue reports nothing taken, not NaN", () => {
   assert.equal(diskUsedGb([]), 0);
 });
+
+test("sizes read in decimal units, matching what the catalogue shows", async () => {
+  const { formatGb } = await import("../.test-build/diskUsage.js");
+  assert.equal(formatGb(4_680_000_000), "4.68 GB");
+  assert.equal(formatGb(1_000_000_000), "1.00 GB");
+  assert.equal(formatGb(150_000_000), "150 MB");
+});
+
+test("a tiny file never reads as zero", async () => {
+  const { formatGb } = await import("../.test-build/diskUsage.js");
+  assert.equal(formatGb(10_000), "1 MB");
+});

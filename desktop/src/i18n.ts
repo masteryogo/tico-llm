@@ -51,6 +51,7 @@ export interface UiCopy {
     binary_not_found: string;
     model_not_found: string;
     model_not_downloaded: string;
+    model_in_use: string;
   };
   nav: {
     ariaLabel: string;
@@ -179,6 +180,11 @@ export interface UiCopy {
     unloadShort: string;
     loadInMemory: string;
     downloadAndLoad: string;
+    installed: (size: string) => string;
+    deleteModel: string;
+    confirmDelete: (size: string) => string;
+    cancelDelete: string;
+    deleteHint: string;
     catalogNotes: Record<string, string>;
   };
   ragView: {
@@ -217,6 +223,7 @@ export interface UiCopy {
     stopped: string;
     unavailable: string;
     noKey: string;
+    enterKey: (engine: string) => string;
     keysHeading: string;
     keysDesc: string;
     configured: string;
@@ -261,6 +268,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       model_not_downloaded:
         "Esse modelo ainda não foi baixado. Use `tico pull` ou escolha outro " +
         "em Modelos locais.",
+      model_in_use:
+        "Esse modelo está carregado ou sendo baixado. Descarregue-o antes de excluir.",
     },
     nav: {
       ariaLabel: "Seções principais",
@@ -318,7 +327,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       switchLangTitle: "Alternar idioma (Português / English)",
     },
     providersMap: {
-      local: "Motor local",
+      local: "Tico",
       groq: "Groq",
       gemini: "Google Gemini",
       openrouter: "OpenRouter",
@@ -415,6 +424,11 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unloadShort: "Descarregar",
       loadInMemory: "Carregar na memória",
       downloadAndLoad: "Baixar e carregar",
+      installed: (size) => `Instalado · ${size}`,
+      deleteModel: "Excluir",
+      confirmDelete: (size) => `Excluir e liberar ${size}`,
+      cancelDelete: "Cancelar",
+      deleteHint: "Descarregue o modelo para poder excluí-lo.",
       catalogNotes: {},
     },
     ragView: {
@@ -457,6 +471,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       stopped: "Parado",
       unavailable: "Indisponível",
       noKey: "Sem chave",
+      enterKey: (engine) => `Informar a chave de ${engine}`,
       keysHeading: "Chaves de API gratuitas",
       keysDesc:
         "Armazenadas localmente em ~/.tico/config.json. Campos deixados em branco mantêm a chave já salva.",
@@ -500,6 +515,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       model_not_downloaded:
         "That model has not been downloaded yet. Use `tico pull`, or pick " +
         "another one under Local models.",
+      model_in_use:
+        "That model is loaded or downloading. Unload it before deleting.",
     },
     nav: {
       ariaLabel: "Main sections",
@@ -557,7 +574,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       switchLangTitle: "Switch language (Português / English)",
     },
     providersMap: {
-      local: "Local engine",
+      local: "Tico",
       groq: "Groq",
       gemini: "Google Gemini",
       openrouter: "OpenRouter",
@@ -652,6 +669,11 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       unloadShort: "Unload",
       loadInMemory: "Load in memory",
       downloadAndLoad: "Download & load",
+      installed: (size) => `Installed · ${size}`,
+      deleteModel: "Delete",
+      confirmDelete: (size) => `Delete and free ${size}`,
+      cancelDelete: "Cancel",
+      deleteHint: "Unload the model to be able to delete it.",
       catalogNotes: {
         "llama3.2-1b-q4": "Ultra-lightweight for 4 GB RAM PCs with a browser open.",
         "qwen2.5-1.5b-q4": "Strong multilingual instruction following on 4 GB RAM PCs.",
@@ -707,6 +729,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       stopped: "Stopped",
       unavailable: "Unavailable",
       noKey: "No key",
+      enterKey: (engine) => `Enter the ${engine} key`,
       keysHeading: "Free cloud API keys",
       keysDesc:
         "Stored locally in ~/.tico/config.json. Blank fields keep your existing saved key.",

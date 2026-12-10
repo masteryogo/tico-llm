@@ -6,6 +6,14 @@ import { Dialog } from "./Dialog";
 
 type ThemeMode = "light" | "dark";
 
+function focusKeyField(id: string): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  // Focus without a second scroll fighting the smooth one above.
+  el.focus({ preventScroll: true });
+}
+
 /**
  * Everything the user sets once and then forgets, in one dialog.
  *
@@ -114,8 +122,32 @@ export function SettingsDialog({
               <span>{copy.providersView.colModel}</span>
               <span>{copy.providersView.colState}</span>
             </div>
-            {status?.providers.map((p) => (
-              <div key={p.name} className="ledger-row providers-columns">
+            {status?.providers.map((p) => {
+              // The key form sits right below in this same dialog, so the row
+              // does not open a second window over it: it takes you to the
+              // field. Only cloud engines have one - the local engine needs a
+              // model, not a key.
+              const keyField = p.name === "local" ? null : `key-${p.name}`;
+              const rowProps = keyField
+                ? {
+                    role: "button" as const,
+                    tabIndex: 0,
+                    title: copy.providersView.enterKey(formatProviderName(copy, p.name)),
+                    onClick: () => focusKeyField(keyField),
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        focusKeyField(keyField);
+                      }
+                    },
+                  }
+                : {};
+              return (
+              <div
+                key={p.name}
+                className={`ledger-row providers-columns${keyField ? " ledger-row-action" : ""}`}
+                {...rowProps}
+              >
                 <div className="cell-title">{formatProviderName(copy, p.name)}</div>
                 <div className="cell-mono cell-truncate" title={p.model}>
                   {p.model}
@@ -142,7 +174,8 @@ export function SettingsDialog({
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="panel-section" style={{ maxWidth: 560 }}>
@@ -161,6 +194,7 @@ export function SettingsDialog({
               <input
                 type="password"
                 className="text-field"
+                id="key-groq"
                 placeholder="gsk_..."
                 value={groqKey}
                 onChange={(e) => setGroqKey(e.target.value)}
@@ -179,6 +213,7 @@ export function SettingsDialog({
               <input
                 type="password"
                 className="text-field"
+                id="key-gemini"
                 placeholder="AIza..."
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
@@ -197,6 +232,7 @@ export function SettingsDialog({
               <input
                 type="password"
                 className="text-field"
+                id="key-openrouter"
                 placeholder="sk-or-..."
                 value={openrouterKey}
                 onChange={(e) => setOpenrouterKey(e.target.value)}

@@ -26,6 +26,7 @@ const ALLOWED = new Set([
   "binary_not_found",
   "model_not_found",
   "model_not_downloaded",
+  "model_in_use",
 
   // Copy written for states phase D4 of the UI plan will render: the catalog
   // notes on a model card, the provider cooldown, and the retry affordance.

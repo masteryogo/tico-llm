@@ -47,6 +47,17 @@ class ModelNotDownloadedError(TicoError):
     code = "model_not_downloaded"
 
 
+class ModelInUseError(TicoError):
+    """The weights are loaded, or being fetched, so they cannot be removed.
+
+    Windows refuses to delete a file another process holds open, and a
+    half-fetched ``.part`` is being appended to; refusing up front gives the
+    person a sentence instead of a system error code.
+    """
+
+    code = "model_in_use"
+
+
 def describe(exc: BaseException) -> str:
     """Human-readable text for an exception, never empty.
 

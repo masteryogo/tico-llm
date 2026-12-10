@@ -24,6 +24,7 @@ from tico_llm.core.auth import (
 )
 from tico_llm.core.catalog import (
     CATALOG,
+    get_model,
     plan_for_model,
     recommend_model,
 )
@@ -33,10 +34,15 @@ from tico_llm.core.config import (
     load_settings,
     save_persisted_config,
 )
-from tico_llm.core.errors import describe
+from tico_llm.core.errors import ModelInUseError, ModelNotFoundError, describe
 from tico_llm.core.fsguard import PathNotAllowedError, resolve_ingest_path
 from tico_llm.core.hardware import HardwareProfile, detect_hardware
-from tico_llm.core.local_runtime import LocalLlamaRuntime, is_model_downloaded
+from tico_llm.core.local_runtime import (
+    LocalLlamaRuntime,
+    delete_local_model,
+    is_model_downloaded,
+    model_disk_bytes,
+)
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk, augment_messages_with_rag
 from tico_llm.core.router import HybridRouter
 from tico_llm.core.storage import PocketStorage
@@ -291,6 +297,7 @@ def create_app(
                     "model": spec.model_dump(),
                     "plan": plan.model_dump(),
                     "downloaded": is_model_downloaded(ctx.settings, spec),
+                    "disk_bytes": model_disk_bytes(ctx.settings, spec),
                     "recommended": spec.id == rec.model.id,
                 }
             )
@@ -455,6 +462,26 @@ def create_app(
     async def local_stop() -> dict[str, Any]:
         await ctx.local_runtime.stop()
         return ctx.local_runtime.status().model_dump()
+
+    @app.delete("/api/local/models/{model_id}")
+    async def local_delete_model(model_id: str) -> dict[str, Any]:
+        spec = get_model(model_id)
+        if spec is None:
+            raise _http_error(404, ModelNotFoundError(f"Unknown model {model_id!r}."))
+        runtime = ctx.local_runtime
+        fetching = runtime.download_progress
+        loaded = runtime.status()
+        in_use = (
+            (loaded.model_id == spec.id and loaded.state != "stopped")
+            or (fetching is not None and fetching.model_id == spec.id)
+            or (spec.role == "embedding" and runtime.embed_running)
+        )
+        if in_use:
+            raise _http_error(
+                409,
+                ModelInUseError(f"{spec.id} is loaded or downloading; unload it first."),
+            )
+        return {"model_id": spec.id, "freed_bytes": delete_local_model(ctx.settings, spec)}
 
     # --- Configuration ---
 

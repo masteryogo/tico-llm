@@ -1,51 +1,51 @@
 import { MarkdownProse } from "../markdown";
 import { CitationCard } from "./CitationCard";
 import { MessageActions } from "./MessageActions";
+import { TicoMark } from "../icons";
 import { formatProviderName } from "../providerName";
 import type { ChatMessage } from "../api";
 import type { UiCopy } from "../i18n";
 
 /**
- * Where this answer came from: engine, model, latency, and whether a cloud
- * fallback was used.
+ * Who is answering: the mark and the name, and nothing else.
  *
- * Provenance sits above the text, not below it, because it changes how the
- * text should be read - a local 7B and a cloud model are not the same claim,
- * and finding that out after reading is finding out too late.
+ * The model is already in the selector at the top and the latency is noise the
+ * rest of the time, so neither repeats here. What does stay is what changes
+ * how the text should be read: an answer that left the machine is a different
+ * claim from one that did not, so a cloud engine is named beside the mark, and
+ * a fallback after a 429 is flagged. The local engine needs no such label -
+ * it is simply Tico.
+ *
+ * The mark breathes while the answer is being written, which is the one piece
+ * of state this line can carry that the text itself cannot yet show.
  */
 export function TelemetryLine({
   copy,
   message,
+  streaming,
 }: {
   copy: UiCopy;
   message: ChatMessage;
+  streaming: boolean;
 }) {
+  const leftTheMachine = message.provider !== "local" && Boolean(message.provider);
   return (
     <div className="provenance-line">
-        <span className="provenance-engine">
-          <span
-            className={
-              message.provider === "local"
-                ? "engine-pip-local"
-                : "engine-pip-cloud"
-            }
-          />
+      <span className="provenance-engine">
+        <TicoMark
+          className={`provenance-mark${streaming ? " provenance-mark-working" : ""}`}
+        />
+        Tico
+      </span>
+      {leftTheMachine && (
+        <span className="provenance-cloud">
           {formatProviderName(copy, message.provider)}
         </span>
-        {message.model && (
-          <span className="provenance-mono">{message.model}</span>
-        )}
-        {message.latency_ms ? (
-          <span className="provenance-mono">
-            {message.latency_ms.toFixed(0)} ms
-          </span>
-        ) : null}
-        {message.fallback_used && (
-          <span className="fallback-flag">
-            {copy.chat.fallback429}
-          </span>
-        )}
-      </div>
+      )}
+      {message.fallback_used && (
+        <span className="fallback-flag">{copy.chat.fallback429}</span>
+      )}
+    </div>
   );
 }
 
@@ -77,7 +77,7 @@ export function MessageTurn({
 
   return (
     <article className="turn-assistant">
-          <TelemetryLine copy={copy} message={message} />
+          <TelemetryLine copy={copy} message={message} streaming={isLast && sending} />
 
           <MarkdownProse
             content={message.content}

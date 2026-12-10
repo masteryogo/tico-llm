@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+### Added
+
+- **Models can be deleted from the disk.** `DELETE /api/local/models/{id}`
+  removes the weights and any interrupted download, and says how many bytes it
+  freed. `/api/catalog` now reports `disk_bytes` per model, counting the
+  `.part` of a cancelled download: it can be several gigabytes and appeared
+  nowhere else, so leaving it out would under-report exactly the space someone
+  is trying to get back.
+
+  The route refuses with `409 model_in_use` while the model is loaded,
+  downloading, or (for the embedding model) held open by the embedding server.
+  Windows will not delete a file another process has open, and a half-fetched
+  `.part` is still being appended to; refusing first gives a sentence instead of
+  a system error code.
+
+  In the desktop catalogue, an installed model shows its size and a Delete
+  button. The first click only arms it; the second names how much it frees.
+
+- **Clicking a cloud engine in Settings takes you to its key field.** Rows for
+  Groq, Google Gemini and OpenRouter are now actionable, with keyboard support.
+  The form already sits below the table in the same dialog, so the click scrolls
+  to and focuses the field instead of stacking a second window over it.
+
+### Changed
+
+- **The local engine is called "Tico"** in the desktop (answer badge and engine
+  table) and in the terminal chat header, instead of "Motor local" / "local".
+  The wire name stays `local`; only what the person sees changed.
+
 ## [0.3.3] - 2026-12-10
 
 ### Fixed
@@ -423,6 +454,7 @@ First public release.
 - A local variable named `copy` shadowed the i18n dictionary in the desktop
   streaming callbacks.
 
+[0.4.0]: https://github.com/masteryogo/tico-llm/releases/tag/v0.4.0
 [0.3.3]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.3
 [0.3.2]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.2
 [0.3.1]: https://github.com/masteryogo/tico-llm/releases/tag/v0.3.1

@@ -520,6 +520,37 @@ def is_model_downloaded(settings: TicoSettings, model: ModelSpec) -> bool:
     return path.is_file() and path.stat().st_size > 1024 * 1024
 
 
+def _partial_path(model_path: Path) -> Path:
+    return model_path.with_suffix(model_path.suffix + ".part")
+
+
+def model_disk_bytes(settings: TicoSettings, model: ModelSpec) -> int:
+    """Bytes this model occupies on disk, counting an interrupted download.
+
+    The ``.part`` of a download that was cancelled can be several gigabytes and
+    appears nowhere else, so leaving it out would under-report exactly the
+    space a person is trying to reclaim.
+    """
+    path = get_local_model_path(settings, model)
+    total = 0
+    for candidate in (path, _partial_path(path)):
+        if candidate.is_file():
+            total += candidate.stat().st_size
+    return total
+
+
+def delete_local_model(settings: TicoSettings, model: ModelSpec) -> int:
+    """Remove the weights and any partial download; return the bytes freed."""
+    path = get_local_model_path(settings, model)
+    freed = 0
+    for candidate in (path, _partial_path(path)):
+        if candidate.is_file():
+            size = candidate.stat().st_size
+            candidate.unlink()
+            freed += size
+    return freed
+
+
 async def ensure_model_downloaded(
     settings: TicoSettings,
     model: ModelSpec,
@@ -650,6 +681,11 @@ class LocalLlamaRuntime:
     @property
     def active_model_id(self) -> str | None:
         return self._plan.model.id if self._plan else None
+
+    @property
+    def embed_running(self) -> bool:
+        """True while the embedding server holds its weights open."""
+        return self._embed_proc is not None and self._embed_proc.returncode is None
 
     @property
     def download_progress(self) -> DownloadProgress | None:

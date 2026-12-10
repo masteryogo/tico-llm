@@ -18,7 +18,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VramMeter } from "./components/VramMeter";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { diskUsedGb } from "./diskUsage";
+import { diskUsedGb, formatGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
 import { ContextPanel } from "./components/ContextPanel";
 import { MessageTurn } from "./components/MessageTurn";
@@ -106,6 +106,10 @@ export default function App() {
   // that the pause is deliberate rather than a hang. See streamPacing.ts.
   const [holding, setHolding] = useState(false);
   const [busyLocal, setBusyLocal] = useState(false);
+  // Deleting is irreversible and the weights took a long download to get, so
+  // the first click only arms the button; the second one, which names the
+  // size being freed, is what deletes.
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
 
@@ -289,6 +293,21 @@ export default function App() {
       }
       await refreshAll();
     } catch (e) {
+      setError(describeError(e, copy));
+    } finally {
+      setBusyLocal(false);
+    }
+  }
+
+  async function removeModel(modelId: string) {
+    setBusyLocal(true);
+    setError(null);
+    try {
+      await api.deleteModel(modelId);
+      setPendingDelete(null);
+      await refreshAll();
+    } catch (e) {
+      setPendingDelete(null);
       setError(describeError(e, copy));
     } finally {
       setBusyLocal(false);
@@ -646,6 +665,11 @@ export default function App() {
                             )}
                           </div>
                           <div className="cell-note">{item.model.notes}</div>
+                          {item.disk_bytes > 0 && (
+                            <span className="tag tag-neutral tag-installed">
+                              {copy.modelsView.installed(formatGb(item.disk_bytes))}
+                            </span>
+                          )}
                         </div>
 
                         <div>
@@ -672,7 +696,39 @@ export default function App() {
                         </div>
 
                         <div className="cell-action">
-                          {item.model.role === "embedding" ? (
+                          {item.disk_bytes > 0 &&
+                            (pendingDelete === item.model.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="action-btn action-btn-danger"
+                                  disabled={busyLocal}
+                                  onClick={() => removeModel(item.model.id)}
+                                >
+                                  <TrashIcon />
+                                  {copy.modelsView.confirmDelete(formatGb(item.disk_bytes))}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn"
+                                  onClick={() => setPendingDelete(null)}
+                                >
+                                  {copy.modelsView.cancelDelete}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="action-btn"
+                                disabled={busyLocal || isRunning}
+                                title={isRunning ? copy.modelsView.deleteHint : undefined}
+                                onClick={() => setPendingDelete(item.model.id)}
+                              >
+                                <TrashIcon />
+                                {copy.modelsView.deleteModel}
+                              </button>
+                            ))}
+                          {pendingDelete === item.model.id ? null : item.model.role === "embedding" ? (
                             <span className="tag tag-neutral">
                               {item.downloaded
                                 ? copy.modelsView.embeddingsReady

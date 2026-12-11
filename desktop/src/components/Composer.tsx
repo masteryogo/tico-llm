@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { SendIcon } from "../icons";
+import { SendIcon, StopIcon } from "../icons";
 import type { DocumentRecord } from "../api";
 import type { UiCopy } from "../i18n";
 
@@ -16,6 +16,8 @@ export type ComposerProps = {
   input: string;
   setInput: (next: string) => void;
   handleSend: () => void;
+  /** Cuts the stream in flight; the text already received is kept. */
+  handleStop: () => void;
   sending: boolean;
   useRag: boolean;
   documents: DocumentRecord[];
@@ -27,6 +29,7 @@ export function Composer({
   input,
   setInput,
   handleSend,
+  handleStop,
   sending,
   useRag,
   documents,
@@ -46,24 +49,30 @@ export function Composer({
             e.preventDefault();
             handleSend();
           }
+          // Esc is the reflex for "stop" and costs nothing when idle.
+          if (e.key === "Escape" && sending) {
+            e.preventDefault();
+            handleStop();
+          }
         }}
       />
       <div className="composer-bar">
         <span className="composer-hint">
-          {useRag && documents.length === 0
-            ? copy.composer.ragEmptyHint
-            : copy.composer.shortcutHint}
+          {sending
+            ? copy.composer.stopHint
+            : useRag && documents.length === 0
+              ? copy.composer.ragEmptyHint
+              : copy.composer.shortcutHint}
         </span>
         <button
           type="button"
-          className="send-btn"
-          aria-label={sending ? copy.composer.sending : copy.composer.send}
-          title={sending ? copy.composer.sending : copy.composer.send}
-          aria-busy={sending}
-          disabled={sending || !input.trim()}
-          onClick={handleSend}
+          className={sending ? "send-btn is-stop" : "send-btn"}
+          aria-label={sending ? copy.composer.stop : copy.composer.send}
+          title={sending ? copy.composer.stop : copy.composer.send}
+          disabled={!sending && !input.trim()}
+          onClick={sending ? handleStop : handleSend}
         >
-          <SendIcon />
+          {sending ? <StopIcon /> : <SendIcon />}
         </button>
       </div>
     </div>

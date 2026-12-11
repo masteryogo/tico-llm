@@ -419,6 +419,43 @@ class PocketStorage:
             cur = conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             return cur.rowcount > 0
 
+    @staticmethod
+    def _like_prefix(prefix: str) -> str:
+        """Escape a literal prefix for LIKE, so ``_`` and ``%`` stay literal.
+
+        A DevDocs slug is user-chosen data reaching SQL as a pattern, not a
+        value: unescaped, a slug containing ``_`` would match one character of
+        anything and could delete a neighbouring docset.
+        """
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f"{escaped}%"
+
+    def count_documents_by_prefix(self, prefix: str) -> tuple[int, int]:
+        """Return ``(documents, chunks)`` whose source starts with ``prefix``."""
+        with self._connect() as conn:
+            row = conn.execute(
+                (
+                    "SELECT COUNT(*) AS docs, COALESCE(SUM(chunk_count), 0) AS chunks "
+                    "FROM documents WHERE source LIKE ? ESCAPE '\\'"
+                ),
+                (self._like_prefix(prefix),),
+            ).fetchone()
+        return int(row["docs"]), int(row["chunks"])
+
+    def delete_documents_by_prefix(self, prefix: str) -> int:
+        """Delete every document whose source starts with ``prefix``.
+
+        Chunks go with them through ON DELETE CASCADE, and the ``chunks_ad``
+        trigger keeps the FTS index in step - so a removed docset stops being
+        searchable in the same transaction.
+        """
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM documents WHERE source LIKE ? ESCAPE '\\'",
+                (self._like_prefix(prefix),),
+            )
+            return cur.rowcount
+
     def search_fts(self, query: str, top_k: int = 8) -> list[ChunkMatch]:
         fts_query = sanitize_fts5_query(query)
         if not fts_query:

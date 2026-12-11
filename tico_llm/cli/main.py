@@ -58,7 +58,12 @@ from tico_llm.core.service import (
     uninstall as uninstall_service,
 )
 from tico_llm.core.storage import PocketStorage
-from tico_llm.tools.devdocs import download_db_json, index_docset, load_db_json
+from tico_llm.tools.devdocs import (
+    download_db_json,
+    fetch_db_json,
+    index_docset,
+    load_db_json,
+)
 from tico_llm.tools.native import build_native_provider
 from tico_llm.tools.policy import classify, parse_fs_roots
 from tico_llm.tools.registry import build_registry
@@ -1055,38 +1060,54 @@ def tools_list(
 @tools_app.command("index-docs", help=t("tools.index_help"))
 def tools_index_docs(
     ctx: typer.Context,
-    path: Path = typer.Argument(..., help=t("tools.path_arg_help")),
+    path: Path | None = typer.Argument(None, help=t("tools.path_arg_help")),
     slug: str = typer.Option(..., "--slug", help=t("tools.slug_help")),
     fetch: bool = typer.Option(False, "--fetch", help=t("tools.fetch_help")),
 ) -> None:
-    """Index a DevDocs db.json into the offline docs search (reuses the RAG index)."""
-    ui = _get_ctx(ctx)
-    target = path.expanduser().resolve()
+    """Index a DevDocs docset into the offline docs search (reuses the RAG index).
 
-    if fetch:
+    With a path, reads a db.json already on disk. With no path, the docset is
+    downloaded straight into memory and indexed - the file was never wanted for
+    itself, only as a step on the way to the index.
+    """
+    ui = _get_ctx(ctx)
+    target = path.expanduser().resolve() if path is not None else None
+
+    if target is None:
         try:
-            written = download_db_json(slug, target)
+            db = fetch_db_json(slug)
         except Exception as exc:
             if ui.verbose:
                 raise
             ui.render_error(t("tools.fetch_failed", slug=slug), str(exc))
             raise typer.Exit(EXIT_RUNTIME) from None
-        ui.out.print(ui.status_badge("ok", t("tools.fetched", bytes=written, slug=slug)))
+    else:
+        if fetch:
+            try:
+                written = download_db_json(slug, target)
+            except Exception as exc:
+                if ui.verbose:
+                    raise
+                ui.render_error(t("tools.fetch_failed", slug=slug), str(exc))
+                raise typer.Exit(EXIT_RUNTIME) from None
+            ui.out.print(
+                ui.status_badge("ok", t("tools.fetched", bytes=written, slug=slug))
+            )
 
-    if not target.is_file():
-        ui.render_error(
-            t("tools.path_not_found_title"),
-            t("rag.locate_failed", path=target),
-            fix=t("rag.check_path_fix"),
-        )
-        raise typer.Exit(EXIT_NOT_FOUND)
+        if not target.is_file():
+            ui.render_error(
+                t("tools.path_not_found_title"),
+                t("rag.locate_failed", path=target),
+                fix=t("rag.check_path_fix"),
+            )
+            raise typer.Exit(EXIT_NOT_FOUND)
+        db = load_db_json(target)
 
     settings = load_settings()
     storage = PocketStorage(settings.db_path)
     rag = LocalRAGEngine(storage)
 
     async def _run() -> int:
-        db = load_db_json(target)
         return await index_docset(rag, slug, db)
 
     try:

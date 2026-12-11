@@ -44,6 +44,7 @@ from tico_llm.cli.tui_modals import (
 )
 from tico_llm.core.config import RoutingMode
 from tico_llm.core.errors import describe
+from tico_llm.core.locale import active_locale
 
 MODE_CYCLE: tuple[RoutingMode, ...] = ("local", "auto", "cloud_free")
 MODE_BADGES: dict[RoutingMode, tuple[str, str]] = {
@@ -1211,6 +1212,9 @@ class TicoTuiApp(App[int]):
             # and write/exec tools prompt for approval here in the TUI.
             "use_tools": True,
             "interactive": True,
+            # The TUI knows its own locale, so the answer's language is declared
+            # rather than guessed from a context full of English tool output.
+            "language": active_locale(),
         }
         if self.conversation_id:
             payload["conversation_id"] = self.conversation_id

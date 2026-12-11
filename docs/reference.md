@@ -68,6 +68,12 @@ listening on the port and check whether `auth_required` is `true`.
 | `POST` | `/api/rag/ingest/path` | Ingest a file or directory (`{"path", "recursive": true}`); confined to `TICO_RAG_ROOTS` when exposed |
 | `DELETE` | `/api/rag/documents/{id}` | Delete an indexed document |
 | `POST` | `/api/rag/search` | Query the local RAG index (`{"query", "top_k": 5}`) |
+| `GET` | `/api/devdocs/catalog` | Every docset DevDocs publishes, each flagged `installed` and `too_large`. **Needs the internet**: answers `503` `devdocs_offline` otherwise |
+| `GET` | `/api/devdocs/installed` | Docsets indexed locally, with their document and chunk counts |
+| `POST` | `/api/devdocs/index` | Start indexing a docset (`{"slug"}`); returns the job. `409` `devdocs_busy` while another runs |
+| `GET` | `/api/devdocs/job` | Progress of the single indexing job (`phase`, bytes, entries) |
+| `POST` | `/api/devdocs/cancel` | Stop the running job; what was already indexed stays |
+| `DELETE` | `/api/devdocs/{slug}` | Remove an indexed docset and everything it put in the index |
 
 ### Chat completions (`/v1/chat/completions`)
 
@@ -84,6 +90,7 @@ and optional Tico extensions:
 | `conversation_id` | `string \| null` | `null` | Persist user and assistant turns to the given conversation in SQLite |
 | `use_tools` | `bool` | `false` | Run the server-side agentic tool loop (requires `tools_enabled` in config) |
 | `interactive` | `bool` | `false` | Streaming only: emit an approval event for `ask` verdicts instead of denying headlessly |
+| `language` | `str` | `null` | Locale tag of the calling UI (`pt-BR`, `en`). Declares the answer's language instead of leaving the model to infer it |
 
 Example with `curl`:
 
@@ -128,9 +135,10 @@ Tools come from two sources:
 
 - **Native** (`tico` provider): `rag_search` (your ingested documents) and
   `search_docs` (offline DevDocs, indexed via `tico tools index-docs`). When
-  `tool_fs_roots` is set, two more appear — `read_file` and `list_directory` —
-  each confined to those roots. With no roots they are absent: no filesystem
-  access at all, the safe default. These need no Node or external server.
+  `tool_fs_roots` is set, three more appear — `read_file`, `list_directory` and
+  `find_file` (locate a file by name, so the model never has to spell out a long
+  path) — each confined to those roots. With no roots they are absent: no
+  filesystem access at all, the safe default. These need no Node or external server.
 - **MCP servers** you list in `mcp_servers`; each is launched over stdio and its
   tools are namespaced `<server>-<tool>`.
 
@@ -187,6 +195,9 @@ payload so clients can localize or handle failures by stable code:
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
 | `tico_error` | `400` / `403` / `503` | Generic core error or fallback code (including `403` when `POST /api/rag/ingest/path` targets a path outside `TICO_RAG_ROOTS` on an exposed daemon) |
+| `devdocs_offline` | `503` | The DevDocs catalogue could not be reached. The only feature in Tico that needs the internet |
+| `devdocs_busy` | `409` | Another docset is already being indexed; one job runs at a time |
+| `devdocs_slug` | `400` | The request carried an empty docset slug |
 | `runtime_not_ready` | `400` / `503` | Local `llama-server` is not running or still loading |
 | `binary_not_found` | `400` / `503` | No `llama-server` binary installed for this platform |
 | `model_not_found` | `400` / `503` | Requested model ID does not exist in the catalog |

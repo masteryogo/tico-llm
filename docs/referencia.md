@@ -68,6 +68,12 @@ daemon Tico escutando na porta e verificar se `auth_required` é `true`.
 | `POST` | `/api/rag/ingest/path` | Indexa arquivo ou pasta (`{"path", "recursive": true}`); restrito a `TICO_RAG_ROOTS` quando exposto |
 | `DELETE` | `/api/rag/documents/{id}` | Remove um documento indexado |
 | `POST` | `/api/rag/search` | Consulta o índice RAG local (`{"query", "top_k": 5}`) |
+| `GET` | `/api/devdocs/catalog` | Todos os docsets publicados pelo DevDocs, com `installed` e `too_large`. **Requer internet**: responde `503` `devdocs_offline` caso contrário |
+| `GET` | `/api/devdocs/installed` | Docsets indexados localmente, com contagem de documentos e chunks |
+| `POST` | `/api/devdocs/index` | Inicia a indexação de um docset (`{"slug"}`); devolve o job. `409` `devdocs_busy` se já houver um |
+| `GET` | `/api/devdocs/job` | Progresso do único job de indexação (`phase`, bytes, entradas) |
+| `POST` | `/api/devdocs/cancel` | Interrompe o job em andamento; o que já foi indexado permanece |
+| `DELETE` | `/api/devdocs/{slug}` | Remove um docset indexado e tudo que ele pôs no índice |
 
 ### Chat completions (`/v1/chat/completions`)
 
@@ -84,6 +90,7 @@ motor) e extensões opcionais do Tico:
 | `conversation_id` | `string \| null` | `null` | Persiste os turnos do usuário e do assistente na conversa informada no SQLite |
 | `use_tools` | `bool` | `false` | Roda o laço de ferramentas no servidor (exige `tools_enabled` na config) |
 | `interactive` | `bool` | `false` | Só em streaming: emite evento de aprovação para vereditos `ask` em vez de negar headless |
+| `language` | `str` | `null` | Locale de quem chama (`pt-BR`, `en`). Declara a língua da resposta em vez de deixar o modelo deduzir |
 
 Exemplo com `curl`:
 
@@ -129,8 +136,9 @@ As ferramentas vêm de duas fontes:
 
 - **Nativas** (provedor `tico`): `rag_search` (seus documentos) e `search_docs`
   (docs offline do DevDocs, indexados com `tico tools index-docs`). Quando
-  `tool_fs_roots` está definido, surgem mais duas — `read_file` e
-  `list_directory` — cada uma confinada a essas raízes. Sem raízes elas não
+  `tool_fs_roots` está definido, surgem mais três — `read_file`, `list_directory`
+  e `find_file` (acha um arquivo pelo nome, para o modelo nunca precisar soletrar
+  um caminho longo) — cada uma confinada a essas raízes. Sem raízes elas não
   existem: nenhum acesso ao sistema de arquivos, o padrão seguro. Não precisam de
   Node nem de servidor externo.
 - **Servidores MCP** listados em `mcp_servers`; cada um sobe por stdio e suas
@@ -189,6 +197,9 @@ para que interfaces traduzam ou tratem falhas por código estável:
 | Código | Status HTTP | Significado |
 | --- | --- | --- |
 | `tico_error` | `400` / `403` / `503` | Erro genérico do core ou código de fallback (inclui `403` quando `POST /api/rag/ingest/path` aponta para fora de `TICO_RAG_ROOTS` em daemon exposto) |
+| `devdocs_offline` | `503` | Não foi possível alcançar o catálogo do DevDocs. É o único recurso do Tico que exige internet |
+| `devdocs_busy` | `409` | Outro docset já está sendo indexado; roda um job por vez |
+| `devdocs_slug` | `400` | A requisição trouxe um slug de docset vazio |
 | `runtime_not_ready` | `400` / `503` | O `llama-server` local não está em execução ou ainda está carregando |
 | `binary_not_found` | `400` / `503` | Nenhum binário `llama-server` instalado para esta plataforma |
 | `model_not_found` | `400` / `503` | O ID de modelo solicitado não existe no catálogo |

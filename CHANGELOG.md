@@ -9,6 +9,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Add documentation sets from the Documents tab.** The DevDocs catalogue -
+  863 sets, from Python and MDN to PostgreSQL - is now browsable in the app:
+  search it, see each set's download size, and index one with a button. Fetching
+  the catalogue is **the only thing in Tico that needs the internet**, and it
+  says so: offline it reports that plainly and everything already indexed keeps
+  working, because the search itself runs on the local BM25 index. Indexing runs
+  as a background job with download and page progress, can be cancelled, and a
+  set can be removed again, which deletes exactly what it added. New endpoints:
+  `GET /api/devdocs/catalog`, `GET /api/devdocs/installed`, `GET /api/devdocs/job`,
+  `POST /api/devdocs/index`, `POST /api/devdocs/cancel`, `DELETE /api/devdocs/{slug}`.
+  On the CLI, `tico-llm tools index-docs --slug rust` no longer needs a file path.
+
+### Changed
+
+- **The top bar is down to one question: which model answers.** Routing mode,
+  the memory reading and the document switch moved into Settings, under a new
+  **Answers** group that holds the two choices which change what comes back -
+  where the answer is computed, and whether your own documents are read first.
+  The three modes are now laid out side by side instead of hiding behind a
+  badge that opened a menu, and the memory chip sits with the engines it
+  measures. The bar was charging every conversation permanent width for
+  settings chosen once and then left alone for weeks.
+
+### Fixed
+
+- **A daemon older than the app is no longer reported as "offline".** The
+  desktop app and the daemon update separately, so a running daemon can answer
+  `404` on a route the app relies on. `DaemonError` now carries the HTTP status,
+  and the DevDocs panel tells the two apart: it asks the user to restart Tico
+  instead of sending them to debug a working network.
+
+- **The document table lists your own files again.** One DevDocs set is over a
+  thousand documents, which buried a handful of personal notes under a scroll of
+  rows. Docset pages are now summarised in a line under the table and managed as
+  sets in the panel above; the indexed list there is collapsed by default.
+
+- **Deleting a conversation asks first.** The trash icon in the history rail
+  used to delete on the click, with no undo and no server-side copy. It now
+  opens a confirmation naming the conversation and counting the messages about
+  to be lost; focus lands on Cancel, and Esc dismisses it.
+
+- **Stop a running answer.** While the desktop app streams a reply, the send
+  button becomes a stop button (Esc in the composer does the same). It aborts
+  the request, so the daemon sees the closed body and runs its stream cleanup —
+  cancelling the tool loop and denying any pending approval. Whatever text had
+  already arrived stays on screen; it is not persisted, because the daemon only
+  records an answer it finished.
+
 - **Tool use: Tico can be an MCP host.** With `tools_enabled` set, the local
   model can call tools — native ones (`rag_search` over your documents,
   `search_docs` over offline DevDocs) and any [MCP](https://modelcontextprotocol.io)
@@ -29,11 +77,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a prompt-injected document cannot talk its way past it.
 
 - **Native file tools, no toolchain required.** When `tool_fs_roots` is set, the
-  `tico` provider also offers `read_file` and `list_directory`, in-process and
-  confined to those roots — so the model can read project files without Node, a
-  `npx` server, or any MCP. With no roots they are absent (no filesystem access
-  at all), keeping the safe default. Large files are truncated before reaching
-  the model's context.
+  `tico` provider also offers `read_file`, `list_directory` and `find_file`,
+  in-process and confined to those roots — so the model can read project files
+  without Node, a `npx` server, or any MCP. `find_file` locates a file by name so
+  the model can hand an exact path to `read_file` instead of spelling out a long
+  path (which small models often garble). With no roots they are absent (no
+  filesystem access at all), keeping the safe default. Large files are truncated
+  before reaching the model's context.
+- **The answer keeps the user's language.** A tool result is often English (a
+  LICENSE, a stack trace, a config file), and small models would drift into
+  English with it. The app and the TUI now declare their locale in the request
+  (`language: "pt-BR"`), which becomes an explicit directive in the prompt, so a
+  question asked in Portuguese is answered in Portuguese.
 
 - **`tico tools` CLI.** `tico tools list` shows the tools the model can call and
   their read/write/exec class; `tico tools index-docs <db.json> --slug <name>`

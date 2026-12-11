@@ -249,8 +249,13 @@ def save_persisted_config(
             existing[key] = value
 
     validated = PersistedConfig(**existing)
+    # Keys this build does not know are kept verbatim. Two Tico versions can
+    # share one config.json -- an installed daemon beside one run from the
+    # source tree -- and dumping only the known fields would let the older
+    # build silently erase the newer one's settings on its next write.
+    unknown = {key: value for key, value in existing.items() if key not in allowed}
     settings.config_path.write_text(
-        json.dumps(validated.model_dump(), indent=2),
+        json.dumps({**unknown, **validated.model_dump()}, indent=2),
         encoding="utf-8",
     )
     _restrict_file(settings.config_path)

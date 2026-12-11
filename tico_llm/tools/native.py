@@ -3,12 +3,13 @@
 These implement the same :class:`ToolProvider` protocol as the MCP host, so the
 registry and loop treat them identically: ``rag_search`` over the user's ingested
 documents, ``search_docs`` over offline DevDocs, and -- only when the operator
-has configured ``tool_fs_roots`` -- ``read_file`` and ``list_directory`` confined
-to those roots.
+has configured ``tool_fs_roots`` -- ``read_file``, ``list_directory`` and
+``find_file``, all confined to those roots.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -349,18 +350,124 @@ def _list_directory_tool(roots: list[Path]) -> NativeTool:
     )
 
 
+#: Caps for find_file so a wide tree never stalls or floods the result. A
+#: workspace holding many projects answers "README.md" with dozens of equally
+#: plausible paths; handing all of them to a small model is worse than handing
+#: it none, so matches are ranked and only the best few are shown.
+_FIND_MAX_RESULTS = 12
+_FIND_SCAN_LIMIT = 400
+_FIND_SKIP_DIRS = frozenset(
+    {
+        ".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache",
+        ".ruff_cache", ".pytest_cache", "dist", "build", "target", ".idea", ".vscode",
+    }
+)
+
+
+def _score_match(path: Path, needle: str, hint: str) -> tuple[int, int, int]:
+    """Rank a match: hint first, then shallow paths, then exact filenames.
+
+    Sorted ascending, so every component is "smaller is better".
+    """
+    parts = [part.lower() for part in path.parts]
+    hint_rank = 2
+    if hint:
+        if hint in parts[:-1]:
+            hint_rank = 0  # the hint names a directory on the way to the file
+        elif any(hint in part for part in parts[:-1]):
+            hint_rank = 1
+    exact = 0 if path.name.lower() == needle else 1
+    return (hint_rank, len(parts), exact)
+
+
+def _find_file_tool(roots: list[Path]) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        name = str(args.get("name", "")).strip()
+        if not name:
+            return ToolResult(content="find_file needs a 'name'.", is_error=True)
+        needle = name.lower()
+        hint = str(args.get("under", "")).strip().lower()
+
+        matches: list[Path] = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                # Prune heavy/noise directories in place so os.walk never enters them.
+                dirnames[:] = [d for d in dirnames if d not in _FIND_SKIP_DIRS]
+                for fn in filenames:
+                    if needle in fn.lower():
+                        matches.append(Path(dirpath) / fn)
+                if len(matches) >= _FIND_SCAN_LIMIT:
+                    break
+            if len(matches) >= _FIND_SCAN_LIMIT:
+                break
+
+        if hint:
+            narrowed = [m for m in matches if any(hint in part.lower() for part in m.parts[:-1])]
+            if narrowed:
+                matches = narrowed
+        if not matches:
+            where = f" under {hint!r}" if hint else ""
+            return ToolResult(
+                content=f"No file matching {name!r}{where} in the allowed directories."
+            )
+
+        matches.sort(key=lambda m: _score_match(m, needle, hint))
+        shown = matches[:_FIND_MAX_RESULTS]
+        listing = "\n".join(str(m) for m in shown)
+        if len(matches) > len(shown):
+            listing += (
+                f"\n[... {len(matches) - len(shown)} more; pass 'under' with the "
+                "project or folder name to narrow this down]"
+            )
+        return ToolResult(content=listing)
+
+    return NativeTool(
+        name="find_file",
+        description=(
+            "Find files by name inside the allowed directories. Give a filename or "
+            "part of one (e.g. 'LICENSE', 'config.py'); returns matching absolute "
+            "paths, best first. When the user names a project or folder ('the "
+            "README of kanban-safe'), pass it as 'under' so the right file ranks "
+            "first. Prefer this over guessing a full path, then read_file an exact "
+            "result -- so you never have to spell out a long path yourself."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Filename or part of a filename to search for.",
+                },
+                "under": {
+                    "type": "string",
+                    "description": (
+                        "Optional project or folder name the file sits in, used to "
+                        "rank and filter the matches."
+                    ),
+                },
+            },
+            "required": ["name"],
+        },
+        handler=handler,
+    )
+
+
 def build_native_provider(
     rag: LocalRAGEngine, fs_roots: list[Path] | None = None
 ) -> NativeProvider:
     """Build the built-in 'tico' provider.
 
     Always offers ``rag_search`` and ``search_docs``. When ``fs_roots`` is set it
-    also offers ``read_file`` and ``list_directory``, each confined to those
-    roots. With no roots there is no filesystem access at all -- the safe default.
+    also offers ``read_file``, ``list_directory`` and ``find_file``, each confined
+    to those roots. With no roots there is no filesystem access at all -- the safe
+    default.
     """
     tools = [_rag_search_tool(rag), _search_docs_tool(rag)]
     roots = list(fs_roots or [])
     if roots:
         tools.append(_read_file_tool(roots))
         tools.append(_list_directory_tool(roots))
+        tools.append(_find_file_tool(roots))
     return NativeProvider("tico", tools)

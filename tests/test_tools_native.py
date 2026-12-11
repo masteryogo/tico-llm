@@ -216,3 +216,126 @@ async def test_read_file_end_to_end_through_loop(tmp_path: Path) -> None:
     # The REAL file content was fed back to the model as a tool message.
     tool_msgs = [m for m in model.convos[-1] if m.get("role") == "tool"]
     assert "name: CI" in tool_msgs[0]["content"]
+
+
+# --- find_file: locate by name so the model never spells a long path ---
+
+
+async def test_find_file_absent_without_roots() -> None:
+    provider = build_native_provider(FakeRAG([]))
+    names = {s.name for s in await provider.list_tools()}
+    assert "tico-find_file" not in names
+
+
+async def test_find_file_present_with_roots(tmp_path: Path) -> None:
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    names = {s.name for s in await provider.list_tools()}
+    assert "tico-find_file" in names
+
+
+async def test_find_file_finds_by_name(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "LICENSE").write_text("MIT", encoding="utf-8")
+    (tmp_path / "other.txt").write_text("x", encoding="utf-8")
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    res = await provider.call_tool(_spec("tico", "find_file"), {"name": "LICENSE"})
+    assert res.is_error is False
+    assert "LICENSE" in res.content
+    assert "other.txt" not in res.content
+
+
+async def test_find_file_substring_case_insensitive(tmp_path: Path) -> None:
+    (tmp_path / "ci.yml").write_text("name: CI", encoding="utf-8")
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    res = await provider.call_tool(_spec("tico", "find_file"), {"name": "CI.YML"})
+    assert res.is_error is False
+    assert "ci.yml" in res.content
+
+
+async def test_find_file_no_match(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    res = await provider.call_tool(_spec("tico", "find_file"), {"name": "nope"})
+    assert "No file matching" in res.content
+
+
+async def test_find_file_skips_heavy_dirs(tmp_path: Path) -> None:
+    git = tmp_path / ".git"
+    git.mkdir()
+    (git / "secret.txt").write_text("x", encoding="utf-8")
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    res = await provider.call_tool(_spec("tico", "find_file"), {"name": "secret"})
+    # .git is pruned, so a file inside it is never surfaced.
+    assert "No file matching" in res.content
+
+
+async def test_find_then_read_end_to_end(tmp_path: Path) -> None:
+    """find_file returns the real path; the model reads it without spelling a path."""
+    target = tmp_path / "pkg" / "LICENSE"
+    target.parent.mkdir()
+    target.write_text("MIT License\n", encoding="utf-8")
+
+    provider = build_native_provider(FakeRAG([]), [tmp_path])
+    registry = ToolRegistry([provider])
+    await registry.load()
+    loop = ToolLoop(registry, ToolPolicy(fs_roots=[tmp_path]))
+
+    model = _Scripted(
+        [
+            _call("tico-find_file", {"name": "LICENSE"}),
+            _call("tico-read_file", {"path": str(target)}, call_id="c2"),
+            _final("it is MIT"),
+        ]
+    )
+    result = await loop.run([{"role": "user", "content": "leia o LICENSE"}], model)
+    assert [s.tool for s in result.steps] == ["tico-find_file", "tico-read_file"]
+    assert all(s.executed for s in result.steps)
+    # The find step handed the real absolute path back to the model.
+    find_tool_msg = next(m for m in model.convos[1] if m.get("role") == "tool")
+    assert str(target) in find_tool_msg["content"]
+
+
+async def test_find_file_under_hint_picks_the_right_project(tmp_path) -> None:
+    """A workspace of many projects answers 'README.md' dozens of times."""
+    from tico_llm.tools.native import _find_file_tool
+
+    for project in ("kanban-safe", "consultsafe-web", "telemedicina"):
+        d = tmp_path / "MedSafe" / project
+        d.mkdir(parents=True)
+        (d / "README.md").write_text(project, encoding="utf-8")
+
+    tool = _find_file_tool([tmp_path])
+    result = await tool.handler({"name": "README.md", "under": "kanban-safe"})
+    assert "kanban-safe" in result.content
+    assert "consultsafe-web" not in result.content
+
+
+async def test_find_file_ranks_shallow_paths_first(tmp_path) -> None:
+    """Without a hint the nearest file is the likeliest one meant."""
+    from tico_llm.tools.native import _find_file_tool
+
+    near = tmp_path / "proj"
+    far = tmp_path / "proj" / "vendor" / "dep" / "inner"
+    near.mkdir(parents=True)
+    far.mkdir(parents=True)
+    (near / "README.md").write_text("near", encoding="utf-8")
+    (far / "README.md").write_text("far", encoding="utf-8")
+
+    tool = _find_file_tool([tmp_path])
+    lines = (await tool.handler({"name": "README.md"})).content.splitlines()
+    assert "vendor" not in lines[0]
+
+
+async def test_find_file_caps_what_it_shows(tmp_path) -> None:
+    """Flooding a small model with paths is worse than giving it none."""
+    from tico_llm.tools.native import _FIND_MAX_RESULTS, _find_file_tool
+
+    for i in range(_FIND_MAX_RESULTS + 8):
+        d = tmp_path / f"p{i}"
+        d.mkdir()
+        (d / "notes.md").write_text("x", encoding="utf-8")
+
+    tool = _find_file_tool([tmp_path])
+    content = (await tool.handler({"name": "notes.md"})).content
+    assert content.count("notes.md") <= _FIND_MAX_RESULTS
+    assert "more" in content

@@ -29,6 +29,8 @@ class ScriptedRuntime:
         self.download_progress = None
         self.active_model_id = "qwen2.5-3b-q4"
         self._turn = 0
+        #: Every payload the loop sent, so tests can inspect the injected system turn.
+        self.seen: list[dict[str, Any]] = []
 
     def status(self) -> RuntimeStatus:
         return RuntimeStatus(state="ready", model_id=self.active_model_id)
@@ -43,6 +45,7 @@ class ScriptedRuntime:
         return None
 
     async def chat_completion(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.seen.append(payload)
         self._turn += 1
         has_tool_msg = any(m.get("role") == "tool" for m in payload["messages"])
         if self._turn == 1 and not has_tool_msg:
@@ -128,6 +131,29 @@ def test_tool_loop_runs_and_reports_steps(tmp_path: Path) -> None:
     assert steps[0]["access"] == "read"
     assert steps[0]["permission"] == "allow"
     assert steps[0]["executed"] is True
+
+
+def test_declared_language_reaches_the_model(tmp_path: Path) -> None:
+    """The client declares its UI locale; the loop turns it into a hard directive."""
+    app = _app(tmp_path, tools_enabled=True)
+    runtime = app.state.ctx.local_runtime
+    with TestClient(app) as client:
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "local",
+                "messages": [{"role": "user", "content": "leia o LICENSE"}],
+                "use_tools": True,
+                "stream": False,
+                "language": "pt-BR",
+            },
+        )
+    assert resp.status_code == 200
+    systems = [m for p in runtime.seen for m in p["messages"] if m.get("role") == "system"]
+    assert systems, "the loop should inject a system turn"
+    assert "Responda sempre em português." in systems[0]["content"]
+    # The hint steers the prompt only -- it must not leak into the model payload.
+    assert all("language" not in payload for payload in runtime.seen)
 
 
 def test_tools_disabled_falls_through_to_single_completion(tmp_path: Path) -> None:

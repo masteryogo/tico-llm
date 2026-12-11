@@ -38,6 +38,7 @@ from tico_llm.core.config import (
     load_settings,
     save_persisted_config,
 )
+from tico_llm.core.devdocs_jobs import DocsetIndexer
 from tico_llm.core.errors import ModelInUseError, ModelNotFoundError, describe
 from tico_llm.core.fsguard import PathNotAllowedError, resolve_ingest_path
 from tico_llm.core.hardware import HardwareProfile, detect_hardware
@@ -50,6 +51,12 @@ from tico_llm.core.local_runtime import (
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk, augment_messages_with_rag
 from tico_llm.core.router import HybridRouter
 from tico_llm.core.storage import PocketStorage
+from tico_llm.tools.devdocs import (
+    MAX_DB_BYTES,
+    fetch_docs_index,
+    installed_docsets,
+    remove_docset,
+)
 from tico_llm.tools.loop import ToolLoop
 from tico_llm.tools.native import build_native_provider
 from tico_llm.tools.policy import AuditLogger, ToolPolicy, parse_fs_roots
@@ -82,6 +89,10 @@ class ChatCompletionRequest(BaseModel):
     # When true (streaming only), a write/exec tool emits an approval event and
     # waits for the client to allow or deny it, instead of denying headlessly.
     interactive: bool = False
+    # Locale tag of the calling UI ('pt-BR', 'en'). Declaring it is far more
+    # reliable than hoping the model infers the answer's language from a context
+    # full of English tool output.
+    language: str | None = None
 
 
 class ToolApprovalRequest(BaseModel):
@@ -136,6 +147,10 @@ class SearchRagRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
 
 
+class IndexDocsetRequest(BaseModel):
+    slug: str
+
+
 def _http_error(status_code: int, exc: Exception) -> HTTPException:
     """Raise with the error's stable ``code``, not only its English prose.
 
@@ -163,6 +178,8 @@ class DaemonContext:
     #: Open interactive tool approvals, keyed by id, awaited by the loop and
     #: resolved by POST /v1/tool_approvals/{id}.
     pending_approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
+    #: Runs at most one DevDocs indexing job; its progress is polled.
+    docset_indexer: DocsetIndexer = field(default_factory=DocsetIndexer)
 
 
 async def _ensure_tool_registry(ctx: DaemonContext) -> ToolRegistry:
@@ -196,7 +213,9 @@ def _tool_model_fn(
     return model_fn
 
 
-def _build_tool_loop(ctx: DaemonContext, registry: ToolRegistry) -> ToolLoop:
+def _build_tool_loop(
+    ctx: DaemonContext, registry: ToolRegistry, language: str | None = None
+) -> ToolLoop:
     """Build the headless server-side loop (no approval callback)."""
     return ToolLoop(
         registry,
@@ -204,6 +223,7 @@ def _build_tool_loop(ctx: DaemonContext, registry: ToolRegistry) -> ToolLoop:
         audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
         approval=None,
         max_iterations=ctx.settings.tool_max_iterations,
+        language=language,
     )
 
 
@@ -223,9 +243,10 @@ async def _run_tool_loop(
     payload: dict[str, Any],
     messages: list[dict[str, Any]],
     mode: RoutingMode,
+    language: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Run the loop to completion and return (body, response headers)."""
-    loop = _build_tool_loop(ctx, registry)
+    loop = _build_tool_loop(ctx, registry, language)
     result = await loop.run(messages, _tool_model_fn(ctx, payload, mode))
 
     body = dict(result.response)
@@ -241,9 +262,10 @@ def _stream_tool_loop(
     mode: RoutingMode,
     rag_sources: list[dict[str, Any]],
     conversation_id: str | None,
+    language: str | None = None,
 ) -> StreamingResponse:
     """Stream the loop as SSE: one ``tico_tool_step`` event per call, then the answer."""
-    loop = _build_tool_loop(ctx, registry)
+    loop = _build_tool_loop(ctx, registry, language)
     model_fn = _tool_model_fn(ctx, payload, mode)
 
     async def _gen() -> AsyncIterator[str]:
@@ -307,6 +329,7 @@ def _stream_tool_loop_interactive(
     rag_sources: list[dict[str, Any]],
     conversation_id: str | None,
     approval_timeout: float = 120.0,
+    language: str | None = None,
 ) -> StreamingResponse:
     """Stream the loop with interactive approval over the ``pending_approvals`` channel.
 
@@ -347,6 +370,7 @@ def _stream_tool_loop_interactive(
         audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
         approval=approval,
         max_iterations=ctx.settings.tool_max_iterations,
+        language=language,
     )
 
     async def _drive() -> None:
@@ -610,18 +634,26 @@ def create_app(
         effective_mode: RoutingMode = req.mode or x_tico_mode or ctx.settings.routing_mode
         user_text = _last_user_text(req.messages)
 
+        # Decided before retrieval, because it changes what the RAG preamble
+        # tells the model to do when the excerpts miss: give up, or go looking
+        # with the tools.
+        tools_active = bool(req.use_tools and ctx.settings.tools_enabled)
+
         rag_chunks: list[RetrievedChunk] = []
         messages = list(req.messages)
         if req.use_rag and user_text:
             rag_chunks = await ctx.rag.retrieve(user_text, top_k=req.rag_top_k)
-            messages = augment_messages_with_rag(messages, rag_chunks)
+            messages = augment_messages_with_rag(
+                messages, rag_chunks, tools_available=tools_active
+            )
 
         if req.conversation_id and user_text:
             ctx.storage.add_message(req.conversation_id, "user", user_text)
 
         payload = req.model_dump(
             exclude={
-                "mode", "use_rag", "rag_top_k", "conversation_id", "use_tools", "interactive"
+                "mode", "use_rag", "rag_top_k", "conversation_id", "use_tools",
+                "interactive", "language",
             },
             exclude_none=True,
         )
@@ -629,23 +661,24 @@ def create_app(
 
         # Server-side tool loop (native + MCP tools). Supports both a single
         # JSON body and an SSE stream that emits one event per tool step.
-        if req.use_tools and ctx.settings.tools_enabled:
+        if tools_active:
             registry = await _ensure_tool_registry(ctx)
             if registry.specs():
                 rag_sources = [c.model_dump() for c in rag_chunks]
                 if req.stream and req.interactive:
                     return _stream_tool_loop_interactive(
                         ctx, registry, payload, messages, effective_mode,
-                        rag_sources, req.conversation_id,
+                        rag_sources, req.conversation_id, language=req.language,
                     )
                 if req.stream:
                     return _stream_tool_loop(
                         ctx, registry, payload, messages, effective_mode,
-                        rag_sources, req.conversation_id,
+                        rag_sources, req.conversation_id, language=req.language,
                     )
                 try:
                     body, headers = await _run_tool_loop(
-                        ctx, registry, payload, messages, effective_mode
+                        ctx, registry, payload, messages, effective_mode,
+                        language=req.language,
                     )
                 except Exception as exc:
                     raise _http_error(503, exc) from exc
@@ -845,9 +878,17 @@ def create_app(
                     "overridden": overridden,
                 }
             )
+        # A loaded model whose chat template declares no tools drops the tool
+        # list silently and answers from memory, so the screen must be able to
+        # say so rather than show a healthy list that does nothing.
+        local_status = ctx.local_runtime.status()
         return {
             "enabled": True,
             "tools": tools,
+            "model_supports_tools": (
+                local_status.supports_tools if local_status.state == "ready" else None
+            ),
+            "model_id": local_status.model_id,
             "errors": dict(registry.errors),
             "overrides": dict(ctx.settings.tool_overrides),
         }
@@ -926,5 +967,78 @@ def create_app(
     async def search_rag(req: SearchRagRequest) -> list[dict[str, Any]]:
         hits = await ctx.rag.retrieve(req.query, top_k=req.top_k)
         return [h.model_dump() for h in hits]
+
+    # --- DevDocs documentation sets ---
+    #
+    # The only part of Tico that requires the internet. Everything else runs
+    # from disk, so these endpoints state the dependency rather than hiding it:
+    # a failed catalogue fetch answers 503 with the code "devdocs_offline",
+    # which the client turns into "you are offline" instead of a stack trace.
+
+    @app.get("/api/devdocs/catalog")
+    async def devdocs_catalog() -> dict[str, Any]:
+        try:
+            entries = await asyncio.to_thread(fetch_docs_index)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "devdocs_offline", "message": describe(exc)},
+            ) from exc
+        installed = installed_docsets(ctx.storage)
+        return {
+            "items": [
+                {
+                    "slug": e.slug,
+                    "name": e.name,
+                    "version": e.version,
+                    "release": e.release,
+                    "db_size": e.db_size,
+                    "attribution": e.attribution,
+                    "installed": e.slug in installed,
+                    "too_large": e.db_size > MAX_DB_BYTES,
+                }
+                for e in entries
+            ],
+            "max_db_bytes": MAX_DB_BYTES,
+        }
+
+    @app.get("/api/devdocs/installed")
+    async def devdocs_installed() -> list[dict[str, Any]]:
+        return [
+            {"slug": slug, "documents": docs, "chunks": chunks}
+            for slug, (docs, chunks) in sorted(installed_docsets(ctx.storage).items())
+        ]
+
+    @app.get("/api/devdocs/job")
+    async def devdocs_job() -> dict[str, Any]:
+        job = ctx.docset_indexer.job
+        return {"job": job.as_dict() if job else None, "busy": ctx.docset_indexer.busy}
+
+    @app.post("/api/devdocs/index")
+    async def devdocs_index(req: IndexDocsetRequest) -> dict[str, Any]:
+        slug = req.slug.strip()
+        if not slug:
+            raise HTTPException(
+                status_code=400, detail={"code": "devdocs_slug", "message": "slug is required"}
+            )
+        try:
+            job = ctx.docset_indexer.start(ctx.rag, slug, slug)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "devdocs_busy", "message": describe(exc)},
+            ) from exc
+        return job.as_dict()
+
+    @app.post("/api/devdocs/cancel")
+    async def devdocs_cancel() -> dict[str, Any]:
+        return {"cancelled": ctx.docset_indexer.cancel()}
+
+    @app.delete("/api/devdocs/{slug}")
+    async def devdocs_remove(slug: str) -> dict[str, Any]:
+        removed = remove_docset(ctx.storage, slug)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail="Docset not indexed")
+        return {"slug": slug, "removed": removed}
 
     return app

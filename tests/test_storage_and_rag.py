@@ -105,3 +105,31 @@ async def test_rag_hybrid_rrf_with_optional_embeddings(tmp_path: Path) -> None:
     assert len(hits) >= 1
     assert hits[0].method == "hybrid"
     assert hits[0].title == "Doc B"
+
+
+def test_rag_without_tools_still_allows_giving_up() -> None:
+    """No tools means no second chance: admitting the miss is the honest answer."""
+    from tico_llm.core.rag import RetrievedChunk, augment_messages_with_rag
+
+    chunk = RetrievedChunk(
+        chunk_id=1, document_id=1, source="/n.md", title="n.md",
+        chunk_index=0, content="algo", score=1.0,
+    )
+    out = augment_messages_with_rag([{"role": "user", "content": "x"}], [chunk])
+    assert "diga isso claramente" in out[0]["content"]
+    assert "ferramentas disponíveis" not in out[0]["content"]
+
+
+def test_rag_with_tools_sends_the_model_looking() -> None:
+    """Retrieval misses often, so the preamble must not end the turn."""
+    from tico_llm.core.rag import RetrievedChunk, augment_messages_with_rag
+
+    chunk = RetrievedChunk(
+        chunk_id=1, document_id=1, source="/n.md", title="n.md",
+        chunk_index=0, content="algo", score=1.0,
+    )
+    out = augment_messages_with_rag(
+        [{"role": "user", "content": "x"}], [chunk], tools_available=True
+    )
+    assert "ferramentas disponíveis" in out[0]["content"]
+    assert "diga isso claramente" not in out[0]["content"]

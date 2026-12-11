@@ -144,28 +144,68 @@ _ANSWER_NUDGE = (
 #: models tend to paste the raw tool output back -- template tags and all -- when
 #: a prompt like "read file X" leaves them no task beyond reading.
 _TOOL_SYSTEM_GUIDANCE = (
-    "You can call tools to gather information. After a tool returns, read its "
-    "result and answer the user's request in your own words and in the user's "
-    "language. Do not paste the raw tool output back verbatim, and never include "
+    "You are a helpful assistant with tools. Use them when they help; when you "
+    "know only a file's name, find_file locates it. Reply in the user's language."
+)
+
+#: Sent only *after* a tool has run. Everything about how to write the answer
+#: belongs here rather than in the pre-call guidance: measured against
+#: qwen2.5-coder-7b, naming a failure mode up front ("do not say you lack
+#: access") made the model produce it instead of avoiding it -- a small model
+#: reads the words, not the negation -- and tool calls fell from 3/3 to 0/3.
+_POST_TOOL_GUIDANCE = (
+    "Answer the user's request in your own words, in the same language the user "
+    "wrote in. Do not paste the raw tool output back verbatim, and never include "
     "tool or template markup such as <tool_response> tags in your reply."
 )
 
 
-def _with_tool_guidance(convo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+
+#: Explicit answer-language directives, keyed by locale tag. Naming the language
+#: -- and saying it *in* that language -- is far stronger for a small model than
+#: the generic "reply in the user's language", which loses to a context full of
+#: English tool output. The client knows its UI locale, so it can just declare it.
+_LANGUAGE_DIRECTIVES = {
+    "pt": "Always write your reply in Portuguese. Responda sempre em português.",
+    "en": "Always write your reply in English.",
+    "es": "Always write your reply in Spanish. Responde siempre en español.",
+}
+
+
+def _language_directive(language: str | None) -> str | None:
+    """Resolve a locale tag ('pt-BR', 'en') into an explicit answer directive."""
+    if not language or not language.strip():
+        return None
+    code = language.strip().lower().replace("_", "-")
+    known = _LANGUAGE_DIRECTIVES.get(code) or _LANGUAGE_DIRECTIVES.get(code.split("-")[0])
+    if known:
+        return known
+    # Unknown tag: still better to name it than to say nothing.
+    return f"Always write your reply in the language tagged '{language.strip()}'."
+
+
+def _with_tool_guidance(
+    convo: list[dict[str, Any]], language: str | None = None
+) -> list[dict[str, Any]]:
     """Prepend, or merge into, a system message steering tool-result answers.
 
     A leading system message already in the conversation is augmented (not
-    duplicated), since many chat templates honour only the first one.
+    duplicated), since many chat templates honour only the first one. When the
+    caller declares a ``language``, an explicit directive is appended to it.
     """
+    guidance = _TOOL_SYSTEM_GUIDANCE
+    directive = _language_directive(language)
+    if directive:
+        guidance = f"{guidance}\n{directive}"
     if convo and convo[0].get("role") == "system":
         head = dict(convo[0])
         existing = head.get("content")
         if isinstance(existing, str) and existing.strip():
-            head["content"] = f"{existing}\n\n{_TOOL_SYSTEM_GUIDANCE}"
+            head["content"] = f"{existing}\n\n{guidance}"
         else:
-            head["content"] = _TOOL_SYSTEM_GUIDANCE
+            head["content"] = guidance
         return [head, *convo[1:]]
-    return [{"role": "system", "content": _TOOL_SYSTEM_GUIDANCE}, *convo]
+    return [{"role": "system", "content": guidance}, *convo]
 
 
 def _is_blank(response: dict[str, Any]) -> bool:
@@ -192,12 +232,15 @@ class ToolLoop:
         audit: AuditLogger | None = None,
         approval: ApprovalFn | None = None,
         max_iterations: int = 6,
+        language: str | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
         self.audit = audit
         self.approval = approval
         self.max_iterations = max(1, max_iterations)
+        #: Locale tag the client declared ('pt-BR', 'en'); steers the answer's language.
+        self.language = language
 
     @property
     def interactive(self) -> bool:
@@ -277,7 +320,7 @@ class ToolLoop:
         tools = self.registry.openai_tools()
         convo = [dict(m) for m in messages]
         if tools:
-            convo = _with_tool_guidance(convo)
+            convo = _with_tool_guidance(convo, self.language)
         ran_tools = False
 
         for i in range(self.max_iterations):
@@ -311,8 +354,16 @@ class ToolLoop:
             for call in tool_calls:
                 tool_msg, step = await self._handle_call(call)
                 convo.append(tool_msg)
-                ran_tools = True
                 yield {"type": "step", "step": step}
+            if not ran_tools and convo and convo[0].get("role") == "system":
+                # Grown in place rather than appended as a new message: tool
+                # results must stay the last turn, and providers reject a
+                # system message wedged between a tool call and its result.
+                convo[0] = {
+                    **convo[0],
+                    "content": f"{convo[0].get('content', '')}\n\n{_POST_TOOL_GUIDANCE}",
+                }
+            ran_tools = True
 
         # Budget spent with tools still pending: force a text-only final answer.
         response = await model_fn(convo, [])

@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from tico_llm.tools.base import ToolResult, ToolSpec
-from tico_llm.tools.loop import ToolLoop
+from tico_llm.tools.loop import _POST_TOOL_GUIDANCE, ToolLoop
 from tico_llm.tools.policy import ToolPolicy
 from tico_llm.tools.registry import ToolRegistry
 
@@ -274,8 +274,15 @@ async def test_tool_guidance_injected_when_tools_present() -> None:
     await loop.run([{"role": "user", "content": "q"}], model)
     systems = [m for m in model.convos[0] if m.get("role") == "system"]
     assert len(systems) == 1
-    assert "<tool_response>" in systems[0]["content"]
-    assert "own words" in systems[0]["content"]
+    assert "tools" in systems[0]["content"].lower()
+    # The formatting rules now arrive only after a tool has run: naming a
+    # failure mode up front is what made the model perform it.
+    assert "<tool_response>" not in systems[0]["content"]
+    assert "<tool_response>" in _POST_TOOL_GUIDANCE
+    assert "find_file" in systems[0]["content"]
+    # Same-language instruction is present and explicit.
+    assert "user's language" in systems[0]["content"].lower()
+    assert "same language" in _POST_TOOL_GUIDANCE.lower()
 
 
 async def test_tool_guidance_augments_existing_system() -> None:
@@ -289,7 +296,40 @@ async def test_tool_guidance_augments_existing_system() -> None:
     systems = [m for m in model.convos[0] if m.get("role") == "system"]
     assert len(systems) == 1  # merged into the existing one, not duplicated
     assert "You are Tico." in systems[0]["content"]
-    assert "own words" in systems[0]["content"]
+    assert "find_file" in systems[0]["content"]
+
+
+async def _system_for_language(language: str | None) -> str:
+    reg = await _registry()
+    loop = ToolLoop(reg, ToolPolicy(), language=language)
+    model = ScriptedModel([_text("hi")])
+    await loop.run([{"role": "user", "content": "q"}], model)
+    systems = [m for m in model.convos[0] if m.get("role") == "system"]
+    return systems[0]["content"]
+
+
+async def test_language_directive_portuguese() -> None:
+    content = await _system_for_language("pt-BR")
+    # The directive names the language *and* says it in that language.
+    assert "in Portuguese" in content
+    assert "Responda sempre em português." in content
+
+
+async def test_language_directive_english() -> None:
+    content = await _system_for_language("en")
+    assert "Always write your reply in English." in content
+    assert "português" not in content
+
+
+async def test_unknown_language_tag_is_still_named() -> None:
+    content = await _system_for_language("fr-CA")
+    assert "fr-CA" in content
+
+
+async def test_no_language_declared_leaves_only_soft_nudge() -> None:
+    content = await _system_for_language(None)
+    assert "Always write your reply in" not in content
+    assert "user's language" in content.lower()  # the soft nudge still applies
 
 
 async def test_stops_on_iteration_limit() -> None:
@@ -309,3 +349,15 @@ async def test_stops_on_iteration_limit() -> None:
     # The forced final call was made with no tools offered.
     assert model.tools_seen[-1] == []
     assert result.response["choices"][0]["message"]["content"] == "final summary"
+
+
+def test_guidance_forbids_asking_the_user_for_a_path() -> None:
+    """The whole point of find_file is that the user never transcribes a path."""
+    from tico_llm.tools.loop import _TOOL_SYSTEM_GUIDANCE
+
+    text = _TOOL_SYSTEM_GUIDANCE.lower()
+    assert "find_file" in text
+    # Short and positive on purpose: see _POST_TOOL_GUIDANCE's note. Mentioning
+    # refusals here reliably produced them.
+    assert "no access" not in text
+    assert len(_TOOL_SYSTEM_GUIDANCE) < 200

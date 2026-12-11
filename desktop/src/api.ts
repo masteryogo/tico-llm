@@ -137,6 +137,15 @@ export interface ToolsListing {
   overrides: Record<string, "allow" | "ask" | "deny">;
   /** Providers that failed to list their tools, by provider name. */
   errors: Record<string, string>;
+  /**
+   * Whether the loaded model's chat template declares tools. `false` means the
+   * tool list below is handed to the model and silently dropped: it answers
+   * from memory and sounds just as sure. `null` when no model is loaded or the
+   * question could not be answered.
+   */
+  model_supports_tools?: boolean | null;
+  /** The model the answer above refers to. */
+  model_id?: string | null;
 }
 
 export interface ToolApproval {
@@ -205,6 +214,41 @@ export interface RetrievedChunk {
   content: string;
   score: number;
   method: "bm25" | "hybrid";
+}
+
+/** One documentation set as the DevDocs catalogue publishes it. */
+export interface DocsetItem {
+  slug: string;
+  name: string;
+  version: string;
+  release: string;
+  /** Size of the download, used to warn before a 100 MB fetch. */
+  db_size: number;
+  /** Licence line DevDocs asks to be shown with the content. */
+  attribution: string;
+  installed: boolean;
+  /** Over the daemon's ceiling, so the daemon would refuse it. */
+  too_large: boolean;
+}
+
+export interface InstalledDocset {
+  slug: string;
+  documents: number;
+  chunks: number;
+}
+
+/** Progress of the single indexing job the daemon runs at a time. */
+export interface DocsetJob {
+  slug: string;
+  label: string;
+  phase: "downloading" | "indexing" | "done" | "error" | "cancelled";
+  downloaded_bytes: number;
+  total_bytes: number;
+  entries_done: number;
+  entries_total: number;
+  error: string | null;
+  started_at: number;
+  finished_at: number | null;
 }
 
 /** How the shell resolved the daemon, and whether it is usable. */
@@ -329,6 +373,28 @@ export const api = {
     jsonFetch<{ deleted: boolean }>(`/api/rag/documents/${id}`, {
       method: "DELETE",
     }),
+  /**
+   * The DevDocs catalogue. The one call here that needs the internet: it
+   * throws a DaemonError with code "devdocs_offline" when the daemon cannot
+   * reach devdocs.io, which the caller shows as such.
+   */
+  getDocsetCatalog: () =>
+    jsonFetch<{ items: DocsetItem[]; max_db_bytes: number }>("/api/devdocs/catalog"),
+  getInstalledDocsets: () => jsonFetch<InstalledDocset[]>("/api/devdocs/installed"),
+  getDocsetJob: () =>
+    jsonFetch<{ job: DocsetJob | null; busy: boolean }>("/api/devdocs/job"),
+  indexDocset: (slug: string) =>
+    jsonFetch<DocsetJob>("/api/devdocs/index", {
+      method: "POST",
+      body: JSON.stringify({ slug }),
+    }),
+  cancelDocsetJob: () =>
+    jsonFetch<{ cancelled: boolean }>("/api/devdocs/cancel", { method: "POST" }),
+  removeDocset: (slug: string) =>
+    jsonFetch<{ slug: string; removed: number }>(
+      `/api/devdocs/${encodeURIComponent(slug)}`,
+      { method: "DELETE" },
+    ),
   searchRag: (query: string, top_k = 5) =>
     jsonFetch<RetrievedChunk[]>("/api/rag/search", {
       method: "POST",
@@ -337,6 +403,13 @@ export const api = {
 };
 
 import { PacedEmitter } from "./streamPacing";
+
+/** True when a rejection came from an AbortController, not from the daemon. */
+export function isAbort(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === "AbortError"
+    : (err as { name?: string } | null)?.name === "AbortError";
+}
 
 export interface StreamMeta {
   provider: string;
@@ -357,6 +430,17 @@ export async function streamChat(
     use_tools?: boolean;
     /** Ask for interactive approval of write/exec tools instead of denying. */
     interactive?: boolean;
+    /**
+     * UI locale ("pt-BR", "en"). Declaring it makes the model answer in that
+     * language instead of drifting to English after an English tool result.
+     */
+    language?: string;
+    /**
+     * Aborts the request and the body reader. The daemon notices the closed
+     * body and runs the cleanup in _stream_tool_loop's finally, so no extra
+     * cancel endpoint is needed.
+     */
+    signal?: AbortSignal;
   },
   callbacks: {
     onMeta: (meta: StreamMeta) => void;
@@ -376,6 +460,7 @@ export async function streamChat(
 ): Promise<void> {
   const resp = await fetch(`${daemonUrl}/v1/chat/completions`, {
     method: "POST",
+    signal: params.signal,
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
       model: params.model ?? "auto",
@@ -386,6 +471,7 @@ export async function streamChat(
       stream: true,
       use_tools: params.use_tools ?? false,
       interactive: params.interactive ?? false,
+      language: params.language ?? null,
     }),
   });
 
@@ -461,6 +547,11 @@ export async function streamChat(
         }
       }
     }
+  } catch (err) {
+    // An abort is the user stopping the answer, not a failure: the text held
+    // by the pacer is still flushed below, so the partial reply stays on screen.
+    if (!isAbort(err)) throw err;
+    await reader.cancel().catch(() => {});
   } finally {
     clearInterval(ticker);
     // The tail of a response only ever reaches the caller through flush();

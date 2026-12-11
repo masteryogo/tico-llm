@@ -337,6 +337,13 @@ export function SettingsDialog({
             {toolSaveFailed && (
               <p className="tools-status">{copy.settings.toolSaveError}</p>
             )}
+            {toolsListing?.model_supports_tools === false && (
+              <p className="tools-status">
+                {copy.settings.toolsModelUnsupported(
+                  toolsListing.model_id ?? "?",
+                )}
+              </p>
+            )}
             {toolsListing &&
               Object.entries(toolsListing.errors).map(([provider, reason]) => (
                 <p key={provider} className="tools-status">

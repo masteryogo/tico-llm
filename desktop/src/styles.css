@@ -2053,6 +2053,106 @@ textarea {
   height: 15px;
 }
 
+/* While an answer streams the same button stops it. It stays on the lexicon
+   and drops the accent fill: a stop is a neutral escape, not the primary
+   action, and the accent is what the eye reads as "go".
+   It is also the only thing on screen that says work is still happening, so it
+   carries the motion: a hairline arc turning around a quiet square. The arc is
+   drawn by a mask instead of a border, which is what lets it be 1.5px thin at
+   any diameter - a border thick enough to see would ring the whole circle and
+   read as a heavy static frame, which is what this replaces. */
+.send-btn.is-stop {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  color: var(--ink-secondary);
+  box-shadow: none;
+}
+
+/* The full circle: the track the arc runs on. */
+.send-btn.is-stop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--hairline);
+  transition: border-color var(--ease);
+}
+
+/* The arc itself - a quarter turn of accent, masked out of a conic sweep. */
+.send-btn.is-stop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    var(--accent) 0deg,
+    var(--accent) 72deg,
+    transparent 150deg,
+    transparent 360deg
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.5px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.5px)
+  );
+  animation: stop-arc 1.15s linear infinite;
+}
+
+@keyframes stop-arc {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* The square breathes against the turning arc, so the button never looks
+   frozen between tokens. */
+.send-btn.is-stop svg {
+  width: 14px;
+  height: 14px;
+  animation: stop-pulse 1.9s ease-in-out infinite;
+}
+
+@keyframes stop-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+/* On hover the intent sharpens to "stop": the arc stills, the mark goes red. */
+.send-btn.is-stop:hover:not(:disabled) {
+  background: transparent;
+  color: var(--err);
+}
+
+.send-btn.is-stop:hover:not(:disabled)::after {
+  border-color: var(--hairline-hover);
+}
+
+.send-btn.is-stop:hover:not(:disabled)::before {
+  animation-play-state: paused;
+  opacity: 0.25;
+}
+
+.send-btn.is-stop:hover:not(:disabled) svg {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
 /* Section headers & specification ledgers */
 .view-header {
   display: flex;
@@ -2529,6 +2629,168 @@ textarea {
   white-space: nowrap;
 }
 
+/* DevDocs panel: the catalogue browser in the Documents tab.
+
+   The rows are a three-column grid rather than a table, because the last
+   column swaps between a button and a tag and a table cell would jump width
+   as a set finishes indexing. */
+.docset-online-tag {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-tint);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+}
+
+.docset-offline {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.docset-offline strong {
+  font-size: 13px;
+}
+
+.docset-job {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--accent-tint);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.docset-job-error {
+  background: var(--err-tint);
+  color: var(--err);
+}
+
+.docset-job-label {
+  /* A failed job carries the daemon's message, which can be a long sentence. */
+  overflow-wrap: anywhere;
+}
+
+.docset-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+
+.docset-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
+
+.docset-row:last-child {
+  border-bottom: none;
+}
+
+.docset-row:hover {
+  background: var(--surface-hover);
+}
+
+.docset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docset-size {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.docset-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.docset-tag-warn {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+/* The indexed list, shut by default. It follows .sources-disclosure, the
+   pattern already used for the citations under an answer: a native <details>,
+   so the open state survives a re-render without any state of its own. */
+.docset-disclosure {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.docset-summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.docset-summary:hover {
+  color: var(--ink);
+}
+
+.docset-disclosure[open] .docset-summary {
+  margin-bottom: 8px;
+}
+
+/* Body of a confirmation: a sentence naming what goes, a quieter line
+   counting the cost, and the two choices. It reuses .action-btn so the
+   destructive button looks the same here as in the model catalogue. */
+.confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 2px;
+}
+
+.confirm-text {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  /* A conversation title is the user's first sentence, cut at 52 chars, and
+     it must not push the dialog wider than its panel. */
+  overflow-wrap: anywhere;
+}
+
+.confirm-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+}
+
 /* Pop-up for one engine's key, over the settings dialog. */
 .dialog-panel-small {
   width: min(420px, 100%);
@@ -2714,4 +2976,13 @@ textarea {
     opacity: 0;
     transform: translateY(-2px);
   }
+}
+
+/* An answer that used no tool must say so: silence here used to look exactly
+   like an answer grounded in a file it never opened. */
+.tool-trace-empty {
+  margin: 0 0 0.5rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
 }

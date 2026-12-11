@@ -76,6 +76,12 @@ export interface UiCopy {
     empty: string;
     deleteAria: (title: string) => string;
     deleteTitle: string;
+    confirmTitle: string;
+    confirmBody: (title: string) => string;
+    confirmCount: (n: number) => string;
+    confirmIrreversible: string;
+    confirmDelete: string;
+    confirmCancel: string;
   };
   meter: {
     ariaLabel: string;
@@ -125,6 +131,7 @@ export interface UiCopy {
     toolsEmpty: string;
     toolsLoadError: string;
     toolsProviderError: (provider: string, reason: string) => string;
+    toolsModelUnsupported: (model: string) => string;
     toolPermission: { allow: string; ask: string; deny: string };
     toolPermissionLabel: (tool: string) => string;
     toolSaveError: string;
@@ -134,6 +141,7 @@ export interface UiCopy {
     toolDescriptions: Record<string, string>;
   };
   toolRun: {
+    none: string;
     ran: string;
     denied: string;
     failed: string;
@@ -188,6 +196,8 @@ export interface UiCopy {
     shortcutHint: string;
     sending: string;
     send: string;
+    stop: string;
+    stopHint: string;
   };
   modelsView: {
     title: string;
@@ -240,6 +250,36 @@ export interface UiCopy {
     colAction: string;
     emptyDocs: string;
     removeBtn: string;
+    docsetsHidden: (pages: number, sets: number) => string;
+  };
+  docsets: {
+    heading: string;
+    desc: string;
+    onlineOnly: string;
+    searchPlaceholder: string;
+    loadBtn: string;
+    loading: string;
+    offlineTitle: string;
+    offlineDesc: string;
+    staleTitle: string;
+    staleDesc: string;
+    retryBtn: string;
+    installBtn: string;
+    installedTag: string;
+    tooLargeTag: string;
+    removeBtn: string;
+    noResults: (query: string) => string;
+    resultCount: (shown: number, total: number) => string;
+    installedHeading: (n: number) => string;
+    installedEmpty: string;
+    pagesCount: (n: number) => string;
+    downloading: (done: string, total: string) => string;
+    indexing: (done: number, total: number) => string;
+    jobDone: (slug: string) => string;
+    jobError: string;
+    cancelBtn: string;
+    busyNote: string;
+    sizeMb: (mb: string) => string;
   };
   providersView: {
     title: string;
@@ -320,6 +360,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       empty: "Nenhuma conversa salva ainda.",
       deleteAria: (t) => `Excluir conversa ${t}`,
       deleteTitle: "Excluir conversa",
+      confirmTitle: "Excluir conversa?",
+      confirmBody: (t) => `“${t}” será removida do histórico.`,
+      confirmCount: (n) =>
+        n === 1 ? "1 mensagem será apagada." : `${n} mensagens serão apagadas.`,
+      confirmIrreversible: "Esta ação não pode ser desfeita.",
+      confirmDelete: "Excluir",
+      confirmCancel: "Cancelar",
     },
     meter: {
       ariaLabel: "Medidor de memória anti-swap",
@@ -378,6 +425,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       toolsEmpty: "Nenhuma ferramenta disponível.",
       toolsLoadError: "Não foi possível listar as ferramentas.",
       toolsProviderError: (provider, reason) => `${provider}: ${reason}`,
+      toolsModelUnsupported: (model) =>
+        `${model} não sabe chamar ferramentas: ele ignora a lista acima e responde de memória. Troque para um modelo com suporte a ferramentas.`,
       toolPermission: { allow: "Permitir", ask: "Perguntar", deny: "Bloquear" },
       toolPermissionLabel: (tool) => `Permissão de ${tool}`,
       toolSaveError: "Não foi possível salvar a permissão.",
@@ -389,6 +438,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       },
     },
     toolRun: {
+      none: "nenhuma ferramenta usada",
       ran: "usou",
       denied: "negada",
       failed: "falhou",
@@ -463,6 +513,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       shortcutHint: "Enter para enviar, Shift+Enter para nova linha",
       sending: "Gerando...",
       send: "Enviar",
+      stop: "Parar geração",
+      stopHint: "Esc para parar a geração",
     },
     modelsView: {
       title: "Catálogo de modelos locais (GGUF)",
@@ -519,6 +571,40 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       emptyDocs:
         "Nenhum documento indexado. Adicione um caminho ou salve uma nota acima.",
       removeBtn: "Remover",
+      docsetsHidden: (pages, sets) =>
+        `Mais ${pages.toLocaleString("pt-BR")} páginas em ${
+          sets === 1 ? "1 conjunto" : `${sets} conjuntos`
+        } de documentação, gerenciadas acima.`,
+    },
+    docsets: {
+      heading: "Documentação de linguagens (DevDocs)",
+      desc: "Baixe conjuntos de documentação do DevDocs para o índice local. Depois de indexados, funcionam offline e o modelo os consulta com a ferramenta search_docs.",
+      onlineOnly: "Requer internet",
+      searchPlaceholder: "Buscar no catálogo (python, react, postgres...)",
+      loadBtn: "Carregar catálogo",
+      loading: "Carregando catálogo...",
+      offlineTitle: "Catálogo indisponível",
+      offlineDesc: "Não foi possível falar com devdocs.io. O que já está indexado continua funcionando offline.",
+      staleTitle: "Serviço do Tico desatualizado",
+      staleDesc: "O serviço em execução não conhece este recurso. Feche e reabra o Tico para carregar a versão nova.",
+      retryBtn: "Tentar de novo",
+      installBtn: "Indexar",
+      installedTag: "Indexado",
+      tooLargeTag: "Grande demais",
+      removeBtn: "Remover",
+      noResults: (q) => `Nenhum docset para “${q}”.`,
+      resultCount: (shown, total) => `${shown} de ${total} docsets`,
+      installedHeading: (n) =>
+        n === 0 ? "Indexados nesta máquina" : `Indexados nesta máquina (${n})`,
+      installedEmpty: "Nenhum conjunto de documentação indexado ainda.",
+      pagesCount: (n) => (n === 1 ? "1 página" : `${n} páginas`),
+      downloading: (done, total) => `Baixando ${done} de ${total} MB`,
+      indexing: (done, total) => `Indexando ${done} de ${total} páginas`,
+      jobDone: (slug) => `“${slug}” indexado e pronto para consulta offline.`,
+      jobError: "Falha ao indexar",
+      cancelBtn: "Cancelar",
+      busyNote: "Uma indexação já está em andamento.",
+      sizeMb: (mb) => `${mb} MB`,
     },
     providersView: {
       title: "Roteamento híbrido e provedores gratuitos",
@@ -598,6 +684,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       empty: "No saved conversations yet.",
       deleteAria: (t) => `Delete conversation ${t}`,
       deleteTitle: "Delete conversation",
+      confirmTitle: "Delete this conversation?",
+      confirmBody: (t) => `“${t}” will be removed from the history.`,
+      confirmCount: (n) =>
+        n === 1 ? "1 message will be deleted." : `${n} messages will be deleted.`,
+      confirmIrreversible: "This cannot be undone.",
+      confirmDelete: "Delete",
+      confirmCancel: "Cancel",
     },
     meter: {
       ariaLabel: "Swap-safe memory gauge",
@@ -656,6 +749,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       toolsEmpty: "No tools available.",
       toolsLoadError: "Could not list the tools.",
       toolsProviderError: (provider, reason) => `${provider}: ${reason}`,
+      toolsModelUnsupported: (model) =>
+        `${model} cannot call tools: it ignores the list above and answers from memory. Switch to a model with tool support.`,
       toolPermission: { allow: "Allow", ask: "Ask", deny: "Block" },
       toolPermissionLabel: (tool) => `Permission for ${tool}`,
       toolSaveError: "Could not save the permission.",
@@ -667,6 +762,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       },
     },
     toolRun: {
+      none: "no tools used",
       ran: "ran",
       denied: "denied",
       failed: "failed",
@@ -739,6 +835,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       shortcutHint: "Enter to send, Shift+Enter for new line",
       sending: "Generating...",
       send: "Send",
+      stop: "Stop generating",
+      stopHint: "Esc to stop generating",
     },
     modelsView: {
       title: "Local model catalog (GGUF)",
@@ -808,6 +906,40 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       colAction: "Action",
       emptyDocs: "No indexed documents yet. Add a path or save a quick note above.",
       removeBtn: "Remove",
+      docsetsHidden: (pages, sets) =>
+        `${pages.toLocaleString("en-US")} more pages in ${
+          sets === 1 ? "1 documentation set" : `${sets} documentation sets`
+        }, managed above.`,
+    },
+    docsets: {
+      heading: "Language documentation (DevDocs)",
+      desc: "Download documentation sets from DevDocs into the local index. Once indexed they work offline, and the model reads them with the search_docs tool.",
+      onlineOnly: "Needs the internet",
+      searchPlaceholder: "Search the catalogue (python, react, postgres...)",
+      loadBtn: "Load catalogue",
+      loading: "Loading catalogue...",
+      offlineTitle: "Catalogue unavailable",
+      offlineDesc: "Could not reach devdocs.io. Whatever is already indexed keeps working offline.",
+      staleTitle: "Tico service out of date",
+      staleDesc: "The running service does not know this feature. Quit and reopen Tico to load the new version.",
+      retryBtn: "Try again",
+      installBtn: "Index",
+      installedTag: "Indexed",
+      tooLargeTag: "Too large",
+      removeBtn: "Remove",
+      noResults: (q) => `No docset matches “${q}”.`,
+      resultCount: (shown, total) => `${shown} of ${total} docsets`,
+      installedHeading: (n) =>
+        n === 0 ? "Indexed on this machine" : `Indexed on this machine (${n})`,
+      installedEmpty: "No documentation set indexed yet.",
+      pagesCount: (n) => (n === 1 ? "1 page" : `${n} pages`),
+      downloading: (done, total) => `Downloading ${done} of ${total} MB`,
+      indexing: (done, total) => `Indexing ${done} of ${total} pages`,
+      jobDone: (slug) => `“${slug}” is indexed and ready to search offline.`,
+      jobError: "Indexing failed",
+      cancelBtn: "Cancel",
+      busyNote: "An indexing job is already running.",
+      sizeMb: (mb) => `${mb} MB`,
     },
     providersView: {
       title: "Hybrid routing & free cloud providers",

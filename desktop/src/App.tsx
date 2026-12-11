@@ -13,9 +13,12 @@ import {
   getDaemonUrl,
   initDaemonConnection,
   streamChat,
+  isAbort,
   DaemonError,
 } from "./api";
 import { Dialog } from "./components/Dialog";
+import { DevDocsPanel } from "./components/DevDocsPanel";
+import { splitDocsets } from "./docsetGroups";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VramMeter } from "./components/VramMeter";
@@ -103,6 +106,10 @@ export default function App() {
   const copy = MESSAGES[locale];
   const [tab, setTab] = useState<Tab>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The conversation the user asked to delete, held until they confirm. The
+  // whole record, not the id: the dialog names the conversation and counts
+  // what is about to be lost, and both are gone from the list after the call.
+  const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -142,6 +149,13 @@ export default function App() {
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // Held for the life of one answer so the stop button - and an unmount - can
+  // cut the stream. Cleared in handleSend's finally.
+  const abortRef = useRef<AbortController | null>(null);
+
+  function handleStop() {
+    abortRef.current?.abort();
+  }
 
   async function retryBootstrap() {
     setError(null);
@@ -271,7 +285,17 @@ export default function App() {
     }
   }
 
-  async function removeConversation(convId: string) {
+  /** Asks first. The delete itself is confirmRemoveConversation. */
+  function removeConversation(convId: string) {
+    const conv = conversations.find((c) => c.id === convId);
+    if (conv) setPendingDelete(conv);
+  }
+
+  async function confirmRemoveConversation() {
+    const conv = pendingDelete;
+    if (!conv) return;
+    const convId = conv.id;
+    setPendingDelete(null);
     try {
       await api.deleteConversation(convId);
       setConversations((prev) => prev.filter((c) => c.id !== convId));
@@ -332,6 +356,10 @@ export default function App() {
     composerRef.current?.focus();
   }
 
+  // The table lists what the user ingested; a docset is thousands of rows that
+  // belong to the panel above, which installs and removes them as a unit.
+  const { own: ownDocuments, docsetPages, docsetCount } = splitDocsets(documents);
+
   const toolsEnabled = status?.config.tools_enabled ?? false;
 
   async function handleToggleTools(next: boolean) {
@@ -359,6 +387,8 @@ export default function App() {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setSending(true);
     setError(null);
     setInput("");
@@ -383,7 +413,16 @@ export default function App() {
     setMessages((prev) => [
       ...prev,
       { role: "user", content: trimmed },
-      { role: "assistant", content: "", provider: null, model: "" },
+      {
+        role: "assistant",
+        content: "",
+        provider: null,
+        model: "",
+        // Empty, not absent: the turn was offered tools. An answer that used
+        // none then says so, instead of looking identical to one that had no
+        // tools to use -- which is how an invented file summary passed as read.
+        tool_steps: toolsEnabled ? [] : undefined,
+      },
     ]);
 
     try {
@@ -395,6 +434,8 @@ export default function App() {
           conversation_id: convId,
           use_tools: toolsEnabled,
           interactive: toolsEnabled,
+          language: locale,
+          signal: controller.signal,
         },
         {
           onToolStep: (step) => {
@@ -443,9 +484,24 @@ export default function App() {
       );
       await refreshAll();
     } catch (e) {
-      setError(describeError(e, copy));
-      setMessages((prev) => prev.slice(0, -1));
+      // Stopping is a choice, not a failure: keep whatever was streamed and
+      // say nothing. Only a real error drops the empty assistant turn.
+      if (isAbort(e)) {
+        // Stopped before the first token: an empty bubble would be a ghost turn.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          return last && last.role === "assistant" && !last.content.trim()
+            ? prev.slice(0, -1)
+            : prev;
+        });
+        await refreshAll();
+      } else {
+        setError(describeError(e, copy));
+        setMessages((prev) => prev.slice(0, -1));
+      }
     } finally {
+      abortRef.current = null;
+      setHolding(false);
       setSending(false);
     }
   }
@@ -649,6 +705,11 @@ export default function App() {
                         {/* The trace sits above the answer because that is when
                             it happened, and because it kept the per-message
                             actions from being the last thing in the turn. */}
+                        {m.tool_steps?.length === 0 && m.content !== "" && (
+                          <p className="tool-trace-empty">
+                            {copy.toolRun.none}
+                          </p>
+                        )}
                         {m.tool_steps && m.tool_steps.length > 0 && (
                           <ol className="tool-trace">
                             {m.tool_steps.map((s, i) => {
@@ -848,6 +909,15 @@ export default function App() {
                   <p className="view-subtitle">{copy.ragView.subtitle}</p>
                 </div>
 
+                {/* First on the page: adding a docset is the one thing here a
+                    user comes to do repeatedly, and it is the only part that
+                    can be unavailable, so it should not be found by scrolling. */}
+                <DevDocsPanel
+                  copy={copy}
+                  onChanged={refreshAll}
+                  onError={(message) => setError(message)}
+                />
+
                 <div className="split-panels">
                   <div className="panel-section">
                     <h3 className="panel-heading">{copy.ragView.ingestHeading}</h3>
@@ -954,14 +1024,14 @@ export default function App() {
                     <span>{copy.ragView.colSource}</span>
                     <span>{copy.ragView.colAction}</span>
                   </div>
-                  {documents.length === 0 ? (
+                  {ownDocuments.length === 0 ? (
                     <div className="ledger-row">
                       <span className="cell-note">
                         {copy.ragView.emptyDocs}
                       </span>
                     </div>
                   ) : (
-                    documents.map((d) => (
+                    ownDocuments.map((d) => (
                       <div key={d.id} className="ledger-row docs-columns">
                         <div className="cell-title cell-truncate" title={d.title}>
                           {d.title}
@@ -987,6 +1057,15 @@ export default function App() {
                     ))
                   )}
                 </div>
+
+                {/* The rows are gone from the table but the pages are in the
+                    index, and a count that silently dropped thousands of
+                    documents would read as data loss. */}
+                {docsetPages > 0 && (
+                  <p className="panel-desc">
+                    {copy.ragView.docsetsHidden(docsetPages, docsetCount)}
+                  </p>
+                )}
               </>
             )}
 
@@ -1001,6 +1080,7 @@ export default function App() {
               input={input}
               setInput={setInput}
               handleSend={handleSend}
+              handleStop={handleStop}
               sending={sending}
               useRag={useRag}
               documents={documents}
@@ -1008,6 +1088,49 @@ export default function App() {
           </>
         )}
       </main>
+
+      {/* Deleting a conversation destroys writing, and the daemon keeps no
+          copy, so this is the one point of no return in the rail. It asks in
+          a dialog rather than in the row the way the model menu does: the row
+          is 24px tall in a scrolling list, with no space to say what is lost,
+          and a mis-click there would be silent. */}
+      <Dialog
+        open={pendingDelete !== null}
+        size="small"
+        title={copy.history.confirmTitle}
+        closeLabel={copy.history.confirmCancel}
+        onClose={() => setPendingDelete(null)}
+      >
+        <div className="confirm-form">
+          <p className="confirm-text">
+            {copy.history.confirmBody(pendingDelete?.title ?? "")}
+          </p>
+          <p className="confirm-note">
+            {copy.history.confirmCount(pendingDelete?.message_count ?? 0)}{" "}
+            {copy.history.confirmIrreversible}
+          </p>
+          <div className="confirm-actions">
+            <button
+              type="button"
+              className="action-btn"
+              data-autofocus
+              onClick={() => setPendingDelete(null)}
+            >
+              {copy.history.confirmCancel}
+            </button>
+            {/* data-autofocus goes to Cancel, not Delete: the dialog focuses
+                its first focusable, and landing on the destructive button
+                turns a reflex Enter into a deletion. */}
+            <button
+              type="button"
+              className="action-btn action-btn-danger"
+              onClick={confirmRemoveConversation}
+            >
+              {copy.history.confirmDelete}
+            </button>
+          </div>
+        </div>
+      </Dialog>
 
       <SettingsDialog
         copy={copy}

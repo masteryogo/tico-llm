@@ -16,7 +16,6 @@ never the model's intent. A prompt-injected model cannot talk its way past it.
 
 from __future__ import annotations
 
-import os
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +23,10 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from tico_llm.core.config import ToolPermission
+
+# Re-exported: `parse_fs_roots` now lives with the setting it parses, and
+# every existing `from tico_llm.tools.policy import parse_fs_roots` still works.
+from tico_llm.core.config import parse_fs_roots as parse_fs_roots
 from tico_llm.tools.base import ToolSpec
 
 AccessClass = Literal["read", "write", "exec"]
@@ -64,20 +67,6 @@ class PolicyDecision(BaseModel):
     permission: ToolPermission
     access: AccessClass
     reason: str
-
-
-def parse_fs_roots(raw: str | None) -> list[Path]:
-    """Parse an ``os.pathsep``-separated roots string into resolved paths."""
-    roots: list[Path] = []
-    for part in (raw or "").split(os.pathsep):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            roots.append(Path(part).expanduser().resolve())
-        except OSError:
-            continue
-    return roots
 
 
 def _tokens(name: str) -> set[str]:

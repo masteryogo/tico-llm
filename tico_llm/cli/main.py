@@ -45,7 +45,7 @@ from tico_llm.core.local_runtime import (
     is_model_downloaded,
 )
 from tico_llm.core.rag import LocalRAGEngine
-from tico_llm.core.server import create_app
+from tico_llm.core.server import API_VERSION, create_app
 from tico_llm.core.service import (
     UnsupportedPlatformError,
     build_plan,
@@ -58,6 +58,7 @@ from tico_llm.core.service import (
     uninstall as uninstall_service,
 )
 from tico_llm.core.storage import PocketStorage
+from tico_llm.core.takeover import claim_port
 from tico_llm.tools.devdocs import (
     download_db_json,
     fetch_db_json,
@@ -753,6 +754,44 @@ def serve(
     if settings.require_auth:
         token = load_or_create_token(settings)
 
+    # Claim the port before building the app. A daemon from an older build
+    # answering here is the worst case for a client: it looks healthy and
+    # drops every setting it does not recognise, so it is replaced rather
+    # than left to serve a contract nobody else speaks.
+    claim = claim_port(settings, host, port, token=token)
+    if claim.outcome == "occupied_foreign":
+        ui.render_error(
+            t("serve.port_busy_title", port=port),
+            t("serve.port_busy_body", port=port),
+            fix=t("serve.port_busy_fix"),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE)
+    if claim.outcome == "occupied_same":
+        ui.render_error(
+            t("serve.already_running_title", port=port),
+            t("serve.already_running_body", api=claim.probe.api_version),
+            fix=t("serve.already_running_fix"),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE)
+    if claim.outcome == "failed":
+        ui.render_error(
+            t("serve.takeover_failed_title", port=port),
+            t("serve.takeover_failed_body", old=claim.probe.api_version, port=port),
+            fix=t("serve.takeover_failed_fix", pid=claim.probe.pid or "?"),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE)
+    if claim.outcome == "taken":
+        ui.log_line(
+            "daemon",
+            t(
+                "serve.takeover_replacing",
+                port=port,
+                old=claim.probe.api_version,
+                new=API_VERSION,
+            ),
+        )
+        ui.log_line("daemon", t("serve.takeover_done", pid=claim.stopped_pid or "?"))
+
     if ui.stdout_tty:
         ui.kv_panel(
             t("serve.panel_title", version=__version__),
@@ -801,12 +840,20 @@ def serve(
             )
 
     fastapi_app = create_app(settings=settings)
-    uvicorn.run(
-        fastapi_app,
-        host=host,
-        port=port,
-        log_level="info" if ui.verbose else "warning",
+    server = uvicorn.Server(
+        uvicorn.Config(
+            fastapi_app,
+            host=host,
+            port=port,
+            log_level="info" if ui.verbose else "warning",
+        )
     )
+    # `POST /api/shutdown` needs a way to end the loop. Driving the Server
+    # object directly -- rather than `uvicorn.run`, which hides it -- lets the
+    # endpoint ask for the same graceful stop Ctrl-C triggers, so the lifespan
+    # still runs and the llama-server child is reaped.
+    fastapi_app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+    server.run()
 
 
 @app.command()

@@ -33,6 +33,31 @@ def _restrict_dir(path: Path) -> None:
         path.chmod(stat.S_IRWXU)
 
 
+def parse_fs_roots(raw: str | None) -> list[Path]:
+    """Parse an ``os.pathsep``-separated roots string into resolved paths."""
+    roots: list[Path] = []
+    for part in (raw or "").split(os.pathsep):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            roots.append(Path(part).expanduser().resolve())
+        except OSError:
+            continue
+    return roots
+
+
+def join_fs_roots(roots: list[str]) -> str | None:
+    """Join roots into the stored form, or ``None`` when there are none.
+
+    The inverse of :func:`parse_fs_roots`, and the reason a client may send a
+    list: `os.pathsep` is platform-specific, so joining is the daemon's job,
+    not the caller's.
+    """
+    cleaned = [r.strip() for r in roots if r and r.strip()]
+    return os.pathsep.join(cleaned) if cleaned else None
+
+
 def _restrict_file(path: Path) -> None:
     """Make a file owner-read/write only on POSIX; a no-op on Windows."""
     if os.name == "nt":
@@ -174,6 +199,10 @@ class TicoSettings(BaseSettings):
             "openrouter_model": self.openrouter_model,
             "tools_enabled": self.tools_enabled,
             "tool_fs_roots": self.tool_fs_roots,
+            # The same roots, already split. A UI cannot parse the raw string
+            # itself: the separator is `os.pathsep`, which differs per platform
+            # and is a character the daemon knows and the front end does not.
+            "tool_fs_roots_list": [str(p) for p in parse_fs_roots(self.tool_fs_roots)],
             "tool_max_iterations": self.tool_max_iterations,
             "tool_overrides": dict(self.tool_overrides),
             # Server ``env`` can hold secrets, so only non-sensitive fields are

@@ -261,7 +261,7 @@ _MAX_FILE_CHARS = 20_000
 _MAX_DIR_ENTRIES = 200
 
 
-def _resolve_within(raw: str, roots: list[Path]) -> tuple[Path | None, str | None]:
+def resolve_within(raw: str, roots: list[Path]) -> tuple[Path | None, str | None]:
     """Resolve ``raw`` and confirm it sits inside one of ``roots``.
 
     Returns ``(path, None)`` when allowed, or ``(None, message)`` when the path
@@ -284,7 +284,7 @@ def _read_file_tool(roots: list[Path]) -> NativeTool:
         raw = str(args.get("path", "")).strip()
         if not raw:
             return ToolResult(content="read_file needs a 'path'.", is_error=True)
-        resolved, err = _resolve_within(raw, roots)
+        resolved, err = resolve_within(raw, roots)
         if err is not None or resolved is None:
             return ToolResult(content=err or "unresolved path", is_error=True)
         if not resolved.is_file():
@@ -319,7 +319,7 @@ def _list_directory_tool(roots: list[Path]) -> NativeTool:
         raw = str(args.get("path", "")).strip()
         if not raw:
             return ToolResult(content="list_directory needs a 'path'.", is_error=True)
-        resolved, err = _resolve_within(raw, roots)
+        resolved, err = resolve_within(raw, roots)
         if err is not None or resolved is None:
             return ToolResult(content=err or "unresolved path", is_error=True)
         if not resolved.is_dir():
@@ -460,14 +460,22 @@ def build_native_provider(
     """Build the built-in 'tico' provider.
 
     Always offers ``rag_search`` and ``search_docs``. When ``fs_roots`` is set it
-    also offers ``read_file``, ``list_directory`` and ``find_file``, each confined
-    to those roots. With no roots there is no filesystem access at all -- the safe
-    default.
+    also offers ``read_file``, ``list_directory`` and ``find_file``, plus the
+    read-only Git tools, each confined to those roots. With no roots there is no
+    filesystem access at all -- the safe default.
     """
+    # Imported here, not at module scope: the Git tools build on NativeTool and
+    # on `resolve_within` from this module, so a top-level import would be a
+    # cycle. By the time this function runs, this module is fully loaded.
+    from tico_llm.tools.git import build_git_tools
+
     tools = [_rag_search_tool(rag), _search_docs_tool(rag)]
     roots = list(fs_roots or [])
     if roots:
         tools.append(_read_file_tool(roots))
         tools.append(_list_directory_tool(roots))
         tools.append(_find_file_tool(roots))
+        # Git needs a work tree on disk, so it lives or dies with the roots
+        # exactly as the file tools do.
+        tools.extend(build_git_tools(roots))
     return NativeProvider("tico", tools)

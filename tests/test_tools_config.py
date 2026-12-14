@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from tico_llm.core.config import (
     MCPServerConfig,
     PersistedConfig,
     TicoSettings,
+    join_fs_roots,
     load_settings,
+    parse_fs_roots,
     save_persisted_config,
 )
 
@@ -97,3 +100,28 @@ def test_public_dict_masks_server_env(tmp_path: Path) -> None:
     assert server_view["env_keys"] == ["SECRET_TOKEN"]
     # The secret value must not appear anywhere in the public view.
     assert "s3cr3t" not in json.dumps(public)
+
+
+def test_public_config_exposes_roots_already_split(tmp_path: Path) -> None:
+    """A UI cannot split the stored string itself: the separator is per-platform."""
+    settings = TicoSettings(
+        data_dir=tmp_path,
+        tool_fs_roots=os.pathsep.join([str(tmp_path / "a"), str(tmp_path / "b")]),
+    )
+    public = settings.to_public_dict()
+    assert len(public["tool_fs_roots_list"]) == 2
+    assert public["tool_fs_roots_list"][0].endswith("a")
+
+
+def test_joining_roots_is_the_inverse_of_parsing(tmp_path: Path) -> None:
+    raw = join_fs_roots([str(tmp_path / "a"), "  ", str(tmp_path / "b")])
+    assert raw is not None
+    # Blank entries are dropped rather than producing an empty root, which
+    # would resolve to the current directory and widen the sandbox silently.
+    assert len(parse_fs_roots(raw)) == 2
+
+
+def test_no_roots_joins_to_none() -> None:
+    """None, not an empty string: an empty value must mean 'no disk access'."""
+    assert join_fs_roots([]) is None
+    assert join_fs_roots(["", "   "]) is None

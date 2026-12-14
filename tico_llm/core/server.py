@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -35,9 +36,11 @@ from tico_llm.core.config import (
     RoutingMode,
     TicoSettings,
     ToolPermission,
+    join_fs_roots,
     load_settings,
     save_persisted_config,
 )
+from tico_llm.core.daemon_record import clear_record, write_record
 from tico_llm.core.devdocs_jobs import DocsetIndexer
 from tico_llm.core.errors import ModelInUseError, ModelNotFoundError, describe
 from tico_llm.core.fsguard import PathNotAllowedError, resolve_ingest_path
@@ -65,8 +68,34 @@ from tico_llm.tools.registry import ToolRegistry, build_registry
 #: Value of ``/health``'s ``service`` field, used by clients to confirm identity.
 SERVICE_NAME = "tico"
 
+#: Contract version of the HTTP API, bumped whenever a client-visible endpoint
+#: or config field is added or changed.
+#:
+#: The release version cannot carry this: two builds of ``0.4.0`` -- one
+#: installed, one from a source tree -- can disagree about whole endpoints, and
+#: a client comparing version strings sees a match and attaches to the stale
+#: one. A daemon that predates this field reports no ``api_version`` at all, so
+#: clients read its absence as 0 and treat it as stale.
+#:
+#: 1: first version to declare itself (``/health`` gains api_version and pid,
+#:    ``POST /api/shutdown``, unknown config keys rejected).
+API_VERSION = 1
+
 #: Endpoints reachable without a token so clients can probe a running daemon.
 PUBLIC_PATHS = frozenset({"/health"})
+
+#: Browser origins allowed to call the daemon: the Vite dev servers and the
+#: Tauri webview. Shared by the CORS layer and the shutdown guard, which must
+#: agree on what counts as "our own front end".
+ALLOWED_ORIGINS = (
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+)
 
 
 class ChatCompletionRequest(BaseModel):
@@ -105,6 +134,13 @@ class LocalStartRequest(BaseModel):
 
 
 class ConfigUpdateRequest(BaseModel):
+    # Pydantic ignores unknown fields by default, and that default is what
+    # made the stale-daemon bug invisible: a newer client sent `tools_enabled`
+    # to an older daemon, the field was dropped without a word, and the reply
+    # was a cheerful 200 carrying a config that never changed. Forbidding
+    # extras turns any future mismatch into a 422 the user can see.
+    model_config = ConfigDict(extra="forbid")
+
     routing_mode: RoutingMode | None = None
     default_local_model: str | None = None
     prefer_coding: bool | None = None
@@ -119,7 +155,10 @@ class ConfigUpdateRequest(BaseModel):
     tools_enabled: bool | None = None
     mcp_servers: list[MCPServerConfig] | None = None
     tool_overrides: dict[str, ToolPermission] | None = None
-    tool_fs_roots: str | None = None
+    # A list is accepted as well as the stored string: `os.pathsep` differs by
+    # platform, so a UI that had to join the roots itself would need to know
+    # which OS the daemon runs on. It sends paths; the daemon joins them.
+    tool_fs_roots: str | list[str] | None = None
     tool_max_iterations: int | None = None
 
 
@@ -469,12 +508,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # Written only once the server is actually up, so the record never
+        # advertises a daemon that failed to bind the port.
+        write_record(ctx.settings, ctx.settings.port, API_VERSION)
         try:
             yield
         finally:
             if ctx.tool_registry is not None:
                 await ctx.tool_registry.aclose()
             await ctx.local_runtime.stop()
+            clear_record(ctx.settings)
 
     app = FastAPI(
         title="Tico Local Daemon",
@@ -485,15 +528,7 @@ def create_app(
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:1420",
-            "http://127.0.0.1:1420",
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
+        allow_origins=list(ALLOWED_ORIGINS),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -551,10 +586,56 @@ def create_app(
             "service": SERVICE_NAME,
             "status": "ok",
             "version": __version__,
+            # What a client must read to decide whether this daemon speaks its
+            # API. `version` is the human-facing release string and says
+            # nothing useful here -- see API_VERSION.
+            "api_version": API_VERSION,
+            # Lets a client that must take this port terminate the holder when
+            # the graceful shutdown endpoint cannot be reached.
+            "pid": os.getpid(),
             "routing_mode": ctx.settings.routing_mode,
             "local_state": ctx.local_runtime.status().state,
             "auth_required": auth_required,
         }
+
+    @app.post("/api/shutdown")
+    async def shutdown(request: Request) -> dict[str, Any]:
+        """Stop this daemon so a newer build can take the port.
+
+        Three independent guards, because this endpoint ends the process:
+
+        * the caller must be on loopback -- a daemon exposed to a network must
+          never be stoppable from it;
+        * a browser `Origin` must be one of ours. CORS alone is not enough: a
+          JSON POST is preflighted and would be blocked, but a *simple* POST
+          (``text/plain``) skips preflight entirely and reaches this handler,
+          so any page the user visits could otherwise kill their daemon;
+        * the bearer token, enforced for every non-public path by `_guard`.
+        """
+        client = request.client.host if request.client else ""
+        if not is_loopback_host(client):
+            raise HTTPException(
+                status_code=403,
+                detail="Shutdown is only available from this machine.",
+            )
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in ALLOWED_ORIGINS:
+            raise HTTPException(
+                status_code=403,
+                detail="Shutdown is not available to this origin.",
+            )
+        request_shutdown = getattr(app.state, "request_shutdown", None)
+        if request_shutdown is None:
+            # Started by something that did not hand us a way to stop (an
+            # embedded test client, say). Saying so is better than pretending.
+            raise HTTPException(
+                status_code=501,
+                detail="This daemon was not started with a shutdown hook.",
+            )
+        request_shutdown()
+        # The body goes out before the loop winds down, so the caller learns
+        # the request was accepted instead of seeing the connection drop.
+        return {"status": "stopping", "pid": os.getpid()}
 
     @app.get("/api/status")
     async def api_status() -> dict[str, Any]:
@@ -839,6 +920,8 @@ def create_app(
     @app.patch("/api/config")
     async def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
         updates = req.model_dump(exclude_none=True)
+        if isinstance(updates.get("tool_fs_roots"), list):
+            updates["tool_fs_roots"] = join_fs_roots(updates["tool_fs_roots"])
         # Allow clearing API keys by sending empty string
         for key in ("groq_api_key", "gemini_api_key", "openrouter_api_key"):
             if key in updates and updates[key] == "":

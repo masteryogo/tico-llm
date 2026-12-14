@@ -1,40 +1,27 @@
-import { BookSearchIcon, TicoMark } from "../icons";
-import type { CatalogItem, DocumentRecord, RoutingMode } from "../api";
+import { TicoMark } from "../icons";
+import type { CatalogItem } from "../api";
 import type { UiCopy } from "../i18n";
-import { VramChip } from "./VramChip";
 import { ModelSelector } from "./ModelSelector";
-import { RouteBadge } from "./RouteBadge";
 
 /**
- * The bar above the conversation: where the answer will come from, and
- * whether the user's documents are consulted.
+ * The bar above the conversation: what the user is talking to, and nothing
+ * else.
  *
- * Both controls change the meaning of the next answer rather than its
- * appearance, which is why they sit above the thread instead of inside the
- * composer - a setting that rewrites the result should not look like
- * formatting.
+ * It used to carry three more controls - the routing mode, the memory
+ * reading and the retrieval switch. Those moved into Settings: two of them
+ * are chosen once and then left alone for weeks, and the third is a number
+ * that only matters when a local model is being loaded. Charging every
+ * conversation a permanent strip of the window for them bought nothing, and
+ * it crowded the one thing the bar has to answer at a glance - which model
+ * is about to reply.
  *
- * The memory reading sits here for the same reason, and because the approved
- * plan put it here: it was built into the sidebar by mistake, where a number
- * that decides whether the machine survives the next load competed with the
- * conversation list for attention.
+ * What stays is the mark and the model name, which answer that question
+ * together, which is why they are one group rather than two children that
+ * `space-between` would push to opposite ends.
  */
 export type TopBarProps = {
   copy: UiCopy;
-  mode: RoutingMode;
-  changeMode: (next: RoutingMode) => void;
-  useRag: boolean;
-  setUseRag: (next: (prev: boolean) => boolean) => void;
-  documents: DocumentRecord[];
-
   localReady: boolean;
-  activeRssGb: number;
-  plannedRamGb: number;
-  safeCeiling: number;
-  //: False until the daemon's first answer arrives, which is not the same as
-  //: a daemon reporting zero.
-  hasReading: boolean;
-
   chatCatalog: CatalogItem[];
   activeLocalModel: string | null | undefined;
   recommendedId: string | null;
@@ -44,16 +31,7 @@ export type TopBarProps = {
 
 export function TopBar({
   copy,
-  mode,
-  changeMode,
-  useRag,
-  setUseRag,
-  documents,
   localReady,
-  activeRssGb,
-  plannedRamGb,
-  safeCeiling,
-  hasReading,
   chatCatalog,
   activeLocalModel,
   recommendedId,
@@ -62,10 +40,6 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="instrument-bar">
-      {/* The mark sits with the model name, not above the conversation list:
-          together they answer "what am I talking to", which is one question
-          and belongs in one place - so they are one group, not two children
-          that `space-between` would push to opposite ends of the bar. */}
       <div className="instrument-left">
         {/* The mark alone stopped working when it shrank to fit the bar: it
             is 88x60 pixel art, and the inner square - the only shape that
@@ -87,35 +61,6 @@ export function TopBar({
           busy={busyLocal}
           onPick={toggleLocalRuntime}
         />
-      </div>
-
-      <div className="instrument-right">
-        <RouteBadge copy={copy} mode={mode} changeMode={changeMode} />
-
-        <VramChip
-          copy={copy}
-          localReady={localReady}
-          activeRssGb={activeRssGb}
-          plannedRamGb={plannedRamGb}
-          safeCeiling={safeCeiling}
-          hasReading={hasReading}
-        />
-
-        <button
-        type="button"
-        role="switch"
-        aria-checked={useRag}
-        className="doc-switch"
-        onClick={() => setUseRag((v) => !v)}
-      >
-        <span className="doc-switch-icon">
-          <BookSearchIcon />
-        </span>
-        <span>{copy.topbar.consultDocs(documents.length)}</span>
-        <span className={`switch-track ${useRag ? "switch-track-on" : ""}`}>
-          <span className="switch-thumb" />
-        </span>
-        </button>
       </div>
     </header>
   );

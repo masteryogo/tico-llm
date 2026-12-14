@@ -1,4 +1,5 @@
 import {
+  BookSearchIcon,
   CpuIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -8,10 +9,8 @@ import {
 import { LocalFiles } from "./LocalFiles";
 import type { Conversation, DocumentRecord } from "../api";
 import type { UiCopy } from "../i18n";
+import type { Tab } from "../tabs";
 
-//: "providers" left when settings became a dialog: a dialog is not a
-//: destination, so it cannot be a value of whatever screen is showing.
-type Tab = "chat" | "models" | "rag";
 
 /**
  * Props of the left rail.
@@ -33,6 +32,8 @@ export type SidebarProps = {
   //: the footer states the cost already paid, not the cost available.
   diskUsedGb: number;
   documents: DocumentRecord[];
+  /** How many DevDocs sets are indexed, named here but listed on their page. */
+  docsetCount: number;
   useRag: boolean;
   configuredCloudCount: number;
   openSettings: () => void;
@@ -53,6 +54,7 @@ export function Sidebar({
   setTab,
   diskUsedGb,
   documents,
+  docsetCount,
   useRag,
   configuredCloudCount,
   openSettings,
@@ -126,8 +128,10 @@ export function Sidebar({
       <LocalFiles
         copy={copy}
         documents={documents}
+        docsetCount={docsetCount}
         useRag={useRag}
         openLibrary={() => setTab("rag")}
+        openDocsets={() => setTab("docs")}
       />
 
       {/* The destinations the four tabs used to hold, demoted to a footer.
@@ -149,6 +153,23 @@ export function Sidebar({
           <span className="rail-footer-label">{copy.nav.modelsOnDisk}</span>
           <span className="rail-footer-size">
             {copy.nav.diskSize(diskUsedGb.toFixed(1))}
+          </span>
+        </button>
+
+        {/* The library needs a row of its own, not only the count above it:
+            that count is hidden while nothing is installed, which is exactly
+            when someone needs to reach this page to install the first set. */}
+        <button
+          type="button"
+          className={`rail-footer-row ${tab === "docs" ? "rail-footer-row-active" : ""}`}
+          aria-current={tab === "docs" ? "page" : undefined}
+          aria-label={tab === "docs" ? copy.nav.backToChat : copy.nav.referenceDocs}
+          onClick={() => setTab(tab === "docs" ? "chat" : "docs")}
+        >
+          <BookSearchIcon />
+          <span className="rail-footer-label">{copy.nav.referenceDocs}</span>
+          <span className="rail-footer-size">
+            {copy.nav.docsetCount(docsetCount)}
           </span>
         </button>
 

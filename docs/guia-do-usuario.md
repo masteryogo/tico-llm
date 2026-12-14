@@ -17,6 +17,7 @@ explicados.
 - [Conversando](#conversando)
 - [O aplicativo de desktop](#o-aplicativo-de-desktop)
 - [Seus documentos (RAG)](#seus-documentos-rag)
+- [Ferramentas: deixar o Tico agir](#ferramentas-deixar-o-tico-agir-opcional)
 - [Onde ficam as suas coisas](#onde-ficam-as-suas-coisas)
 - [Iniciar junto com o computador](#iniciar-junto-com-o-computador)
 - [Quando algo dá errado](#quando-algo-dá-errado)
@@ -264,6 +265,57 @@ tico chat --rag "o que o contrato diz sobre rescisão?"
 
 As respostas citam os trechos usados, para você poder conferir em vez de
 acreditar.
+
+---
+
+## Ferramentas: deixar o Tico agir (opcional)
+
+Por padrão o Tico só conversa. Se você ligar as **Ferramentas** (no botão das
+Configurações do aplicativo, ou com `tools_enabled` na configuração), o modelo
+local passa a poder **agir**: ler arquivos, rodar comandos, consultar um banco
+SQLite ou buscar documentação de linguagens — tudo na sua máquina, nada sai
+dela. Ele decide sozinho quando usar cada ferramenta e repete até chegar à
+resposta.
+
+O que mantém isso seguro é a **permissão**, e ela não depende do que o modelo
+"quer":
+
+- **Leitura corre solta.** Abrir e ler arquivos é liberado.
+- **Escrever ou executar pede a sua confirmação.** Aparece um aviso dizendo
+  qual ferramenta, com qual acesso e por quê; você responde permitir ou negar.
+  Sem ninguém para confirmar (uso automatizado), isso vira "negado" por padrão,
+  a não ser que você tenha liberado aquilo antes.
+- As ferramentas de arquivo ficam **confinadas** às pastas que você autorizou
+  (`tool_fs_roots`), inclusive para leitura.
+- Cada decisão fica registrada.
+
+As ferramentas vêm de **servidores MCP** que você conecta (Filesystem, Git,
+Fetch, Desktop Commander, SQLite) e de um conjunto nativo do próprio Tico.
+Instale o extra uma vez:
+
+```bash
+pip install 'tico-llm[tools]'
+```
+
+Ler e listar arquivos já vem no conjunto nativo — **sem Node, sem servidor
+externo e sem o extra acima**. Basta autorizar uma pasta (`tool_fs_roots`): a
+partir daí o modelo pode abrir e listar arquivos **dentro dela**, e só dela. Sem
+pasta autorizada, não há acesso a arquivo nenhum. O extra só é preciso para os
+servidores MCP (Filesystem, Git, …).
+
+### Documentação offline de linguagens (DevDocs)
+
+O Tico indexa docsets do [DevDocs](https://devdocs.io) e os pesquisa offline,
+reaproveitando o mesmo índice do RAG:
+
+```bash
+tico tools index-docs ~/python.json --slug python          # indexa um db.json local
+tico tools index-docs ~/python.json --slug python --fetch  # baixa do DevDocs e indexa
+tico tools list                                            # ferramentas disponíveis
+```
+
+Com as ferramentas ligadas, o modelo consulta essa documentação sozinho ao
+responder.
 
 ---
 

@@ -9,35 +9,48 @@ import {
   DocumentRecord,
   RetrievedChunk,
   RoutingMode,
+  ToolApproval,
   getDaemonUrl,
   initDaemonConnection,
   streamChat,
+  isAbort,
   DaemonError,
 } from "./api";
+import { Dialog } from "./components/Dialog";
+import { DevDocsPanel } from "./components/DevDocsPanel";
+import { splitDocsets } from "./docsetGroups";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VramMeter } from "./components/VramMeter";
+import { RowMenu } from "./components/RowMenu";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { diskUsedGb, formatGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
-import { ContextPanel } from "./components/ContextPanel";
 import { MessageTurn } from "./components/MessageTurn";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
+import type { Tab } from "./tabs";
 import {
   DownloadIcon,
   FolderPlusIcon,
   NotePlusIcon,
   PlayIcon,
-  PowerOffIcon,
   PromptSparkIcon,
   RefreshIcon,
   SearchIcon,
   TrashIcon,
 } from "./icons";
 
-//: "providers" left when settings became a dialog: a dialog is not a
-//: destination, so it cannot be a value of whatever screen is showing.
-type Tab = "chat" | "models" | "rag";
+/** Drop Tico's own provider prefix, as the settings list does: naming the app
+ *  beside the app's own tools says nothing. */
+function toolLabel(name: string): string {
+  return name.startsWith("tico-") ? name.slice("tico-".length) : name;
+}
+
+/** The first non-empty line of a result, to stand for it in one row. */
+function previewLine(preview: string): string {
+  return preview.split("\n").find((line) => line.trim())?.trim() ?? "";
+}
+
 type ThemeMode = "light" | "dark";
 
 /**
@@ -91,6 +104,10 @@ export default function App() {
   const copy = MESSAGES[locale];
   const [tab, setTab] = useState<Tab>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The conversation the user asked to delete, held until they confirm. The
+  // whole record, not the id: the dialog names the conversation and counts
+  // what is about to be lost, and both are gone from the list after the call.
+  const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -109,9 +126,9 @@ export default function App() {
   // Deleting is irreversible and the weights took a long download to get, so
   // the first click only arms the button; the second one, which names the
   // size being freed, is what deletes.
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<ToolApproval | null>(null);
 
   // RAG workbench state
   const [ingesting, setIngesting] = useState(false);
@@ -130,6 +147,13 @@ export default function App() {
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // Held for the life of one answer so the stop button - and an unmount - can
+  // cut the stream. Cleared in handleSend's finally.
+  const abortRef = useRef<AbortController | null>(null);
+
+  function handleStop() {
+    abortRef.current?.abort();
+  }
 
   async function retryBootstrap() {
     setError(null);
@@ -259,7 +283,17 @@ export default function App() {
     }
   }
 
-  async function removeConversation(convId: string) {
+  /** Asks first. The delete itself is confirmRemoveConversation. */
+  function removeConversation(convId: string) {
+    const conv = conversations.find((c) => c.id === convId);
+    if (conv) setPendingDelete(conv);
+  }
+
+  async function confirmRemoveConversation() {
+    const conv = pendingDelete;
+    if (!conv) return;
+    const convId = conv.id;
+    setPendingDelete(null);
     try {
       await api.deleteConversation(convId);
       setConversations((prev) => prev.filter((c) => c.id !== convId));
@@ -304,10 +338,8 @@ export default function App() {
     setError(null);
     try {
       await api.deleteModel(modelId);
-      setPendingDelete(null);
       await refreshAll();
     } catch (e) {
-      setPendingDelete(null);
       setError(describeError(e, copy));
     } finally {
       setBusyLocal(false);
@@ -322,10 +354,53 @@ export default function App() {
     composerRef.current?.focus();
   }
 
+  // The table lists what the user ingested; a docset is thousands of rows that
+  // belong to the panel above, which installs and removes them as a unit.
+  const { own: ownDocuments, docsetPages, docsetCount } = splitDocsets(documents);
+
+  const toolsEnabled = status?.config.tools_enabled ?? false;
+
+  async function handleToggleTools(next: boolean) {
+    try {
+      await api.updateConfig({ tools_enabled: next });
+      const st = await api.getStatus();
+      setStatus(st);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
+  const fsRoots = status?.config.tool_fs_roots_list ?? [];
+
+  // Sent as a list, never as a joined string: the separator is the daemon's
+  // business, and guessing it here would break on the other platform.
+  async function handleUpdateFsRoots(next: string[]) {
+    try {
+      await api.updateConfig({ tool_fs_roots: next });
+      const st = await api.getStatus();
+      setStatus(st);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
+  async function resolveApproval(approved: boolean) {
+    const approval = pendingApproval;
+    if (!approval) return;
+    setPendingApproval(null);
+    try {
+      await api.resolveToolApproval(approval.id, approved);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
   async function handleSend() {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setSending(true);
     setError(null);
     setInput("");
@@ -350,7 +425,16 @@ export default function App() {
     setMessages((prev) => [
       ...prev,
       { role: "user", content: trimmed },
-      { role: "assistant", content: "", provider: null, model: "" },
+      {
+        role: "assistant",
+        content: "",
+        provider: null,
+        model: "",
+        // Empty, not absent: the turn was offered tools. An answer that used
+        // none then says so, instead of looking identical to one that had no
+        // tools to use -- which is how an invented file summary passed as read.
+        tool_steps: toolsEnabled ? [] : undefined,
+      },
     ]);
 
     try {
@@ -360,8 +444,26 @@ export default function App() {
           mode,
           use_rag: useRag,
           conversation_id: convId,
+          use_tools: toolsEnabled,
+          interactive: toolsEnabled,
+          language: locale,
+          signal: controller.signal,
         },
         {
+          onToolStep: (step) => {
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                next[next.length - 1] = {
+                  ...last,
+                  tool_steps: [...(last.tool_steps ?? []), step],
+                };
+              }
+              return next;
+            });
+          },
+          onToolApproval: (approval) => setPendingApproval(approval),
           onMeta: (meta) => {
             setMessages((prev) => {
               const next = [...prev];
@@ -394,9 +496,24 @@ export default function App() {
       );
       await refreshAll();
     } catch (e) {
-      setError(describeError(e, copy));
-      setMessages((prev) => prev.slice(0, -1));
+      // Stopping is a choice, not a failure: keep whatever was streamed and
+      // say nothing. Only a real error drops the empty assistant turn.
+      if (isAbort(e)) {
+        // Stopped before the first token: an empty bubble would be a ghost turn.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          return last && last.role === "assistant" && !last.content.trim()
+            ? prev.slice(0, -1)
+            : prev;
+        });
+        await refreshAll();
+      } else {
+        setError(describeError(e, copy));
+        setMessages((prev) => prev.slice(0, -1));
+      }
     } finally {
+      abortRef.current = null;
+      setHolding(false);
       setSending(false);
     }
   }
@@ -451,7 +568,7 @@ export default function App() {
     }
   }
 
-  async function handleSaveKeys() {
+  async function handleSaveKeys(): Promise<boolean> {
     const patch: Record<string, unknown> = {};
     if (groqKey.trim()) patch.groq_api_key = groqKey.trim();
     if (geminiKey.trim()) patch.gemini_api_key = geminiKey.trim();
@@ -464,8 +581,10 @@ export default function App() {
       setKeysFeedback(copy.providersView.keysSavedFeedback);
       setTimeout(() => setKeysFeedback(null), 3500);
       await refreshAll();
+      return true;
     } catch (e) {
       setError(describeError(e, copy));
+      return false;
     }
   }
 
@@ -508,7 +627,11 @@ export default function App() {
         tab={tab}
         setTab={setTab}
         diskUsedGb={diskUsed}
-        documents={documents}
+        // Own files only: a single docset is thousands of pages, and mixing
+        // them in meant the four titles the rail shows were DevDocs pages
+        // rather than the notes the user actually ingested.
+        documents={ownDocuments}
+        docsetCount={docsetCount}
         useRag={useRag}
         configuredCloudCount={configuredCloudCount}
         openSettings={() => setSettingsOpen(true)}
@@ -522,16 +645,7 @@ export default function App() {
       <main className="workspace">
         <TopBar
           copy={copy}
-          mode={mode}
-          changeMode={changeMode}
-          useRag={useRag}
-          setUseRag={setUseRag}
-          documents={documents}
           localReady={localReady}
-          activeRssGb={activeRssGb}
-          plannedRamGb={plannedRamGb}
-          safeCeiling={safeCeiling}
-          hasReading={status !== null}
           chatCatalog={chatCatalog}
           activeLocalModel={activeLocalModel}
           recommendedId={status?.recommended.model.id ?? null}
@@ -594,14 +708,75 @@ export default function App() {
                 ) : (
                   <div className="turn-stream">
                     {messages.map((m, idx) =>
-                      <MessageTurn
-                        key={idx}
-                        copy={copy}
-                        message={m}
-                        isLast={idx === messages.length - 1}
-                        sending={sending}
-                        holding={holding}
-                      />
+                      <div key={idx}>
+                        {/* The trace sits above the answer because that is when
+                            it happened, and because it kept the per-message
+                            actions from being the last thing in the turn. */}
+                        {m.tool_steps?.length === 0 && m.content !== "" && (
+                          <p className="tool-trace-empty">
+                            {copy.toolRun.none}
+                          </p>
+                        )}
+                        {m.tool_steps && m.tool_steps.length > 0 && (
+                          <ol className="tool-trace">
+                            {m.tool_steps.map((s, i) => {
+                              const state = !s.executed
+                                ? "denied"
+                                : s.is_error
+                                  ? "failed"
+                                  : "ok";
+                              const status =
+                                state === "ok"
+                                  ? copy.toolRun.ran
+                                  : state === "failed"
+                                    ? copy.toolRun.failed
+                                    : copy.toolRun.denied;
+                              return (
+                                <li key={i} className="tool-trace-step" data-state={state}>
+                                  <details>
+                                    <summary className="tool-trace-summary">
+                                      <span className="tool-trace-name">
+                                        {toolLabel(s.tool)}
+                                      </span>
+                                      <span className="tool-trace-said">
+                                        {/* On success this word is for screen
+                                            readers only: the marker says it. */}
+                                        <span className="tool-trace-status">{status}</span>
+                                        {state !== "denied" &&
+                                          previewLine(s.content_preview)}
+                                      </span>
+                                    </summary>
+                                    <div className="tool-trace-detail">
+                                      {s.arguments_keys.length > 0 && (
+                                        <p className="tool-trace-args">
+                                          {copy.toolRun.received(
+                                            s.arguments_keys.join(", "),
+                                          )}
+                                        </p>
+                                      )}
+                                      {s.content_preview && (
+                                        <pre className="tool-trace-preview">
+                                          {s.content_preview}
+                                        </pre>
+                                      )}
+                                      {state !== "ok" && (
+                                        <p className="tool-trace-reason">{s.reason}</p>
+                                      )}
+                                    </div>
+                                  </details>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                        )}
+                        <MessageTurn
+                          copy={copy}
+                          message={m}
+                          isLast={idx === messages.length - 1}
+                          sending={sending}
+                          holding={holding}
+                        />
+                      </div>
                     )}
                     <div ref={endRef} />
                   </div>
@@ -696,54 +871,14 @@ export default function App() {
                         </div>
 
                         <div className="cell-action">
-                          {item.disk_bytes > 0 &&
-                            (pendingDelete === item.model.id ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="action-btn action-btn-danger"
-                                  disabled={busyLocal}
-                                  onClick={() => removeModel(item.model.id)}
-                                >
-                                  <TrashIcon />
-                                  {copy.modelsView.confirmDelete(formatGb(item.disk_bytes))}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="action-btn"
-                                  onClick={() => setPendingDelete(null)}
-                                >
-                                  {copy.modelsView.cancelDelete}
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className="action-btn"
-                                disabled={busyLocal || isRunning}
-                                title={isRunning ? copy.modelsView.deleteHint : undefined}
-                                onClick={() => setPendingDelete(item.model.id)}
-                              >
-                                <TrashIcon />
-                                {copy.modelsView.deleteModel}
-                              </button>
-                            ))}
-                          {pendingDelete === item.model.id ? null : item.model.role === "embedding" ? (
+                          {item.model.role === "embedding" ? (
                             <span className="tag tag-neutral">
                               {item.downloaded
                                 ? copy.modelsView.embeddingsReady
                                 : copy.modelsView.onDemand}
                             </span>
                           ) : isRunning ? (
-                            <button
-                              type="button"
-                              className="action-btn action-btn-danger"
-                              disabled={busyLocal}
-                              onClick={() => toggleLocalRuntime()}
-                            >
-                              <PowerOffIcon />
-                              {copy.modelsView.unloadShort}
-                            </button>
+                            <span className="tag tag-safe">{copy.modelsView.loaded}</span>
                           ) : (
                             <button
                               type="button"
@@ -757,6 +892,15 @@ export default function App() {
                                 : copy.modelsView.downloadAndLoad}
                             </button>
                           )}
+                          <RowMenu
+                            copy={copy}
+                            canDelete={item.disk_bytes > 0}
+                            freeLabel={formatGb(item.disk_bytes)}
+                            isRunning={isRunning}
+                            busy={busyLocal}
+                            onDelete={() => removeModel(item.model.id)}
+                            onUnload={() => toggleLocalRuntime()}
+                          />
                         </div>
                       </div>
                     );
@@ -871,6 +1015,12 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* The heading names the tool that reads this table, so
+                    that the page says which corpus a question reaches.
+                    DevDocs has its own page and its own tool. */}
+                <h3 className="panel-heading">{copy.ragView.ownHeading}</h3>
+                <p className="panel-desc">{copy.ragView.ownDesc}</p>
+
                 <div className="ledger">
                   <div className="ledger-head docs-columns">
                     <span>{copy.ragView.colDoc}</span>
@@ -878,14 +1028,14 @@ export default function App() {
                     <span>{copy.ragView.colSource}</span>
                     <span>{copy.ragView.colAction}</span>
                   </div>
-                  {documents.length === 0 ? (
+                  {ownDocuments.length === 0 ? (
                     <div className="ledger-row">
                       <span className="cell-note">
                         {copy.ragView.emptyDocs}
                       </span>
                     </div>
                   ) : (
-                    documents.map((d) => (
+                    ownDocuments.map((d) => (
                       <div key={d.id} className="ledger-row docs-columns">
                         <div className="cell-title cell-truncate" title={d.title}>
                           {d.title}
@@ -911,6 +1061,39 @@ export default function App() {
                     ))
                   )}
                 </div>
+
+                {/* The rows are gone from the table but the pages are in the
+                    index, and a count that silently dropped thousands of
+                    documents would read as data loss. The note used to say
+                    "in the panel above"; the panel is a page now, so it
+                    carries the way there instead of just naming it. */}
+                {docsetPages > 0 && (
+                  <p className="panel-desc">
+                    {copy.ragView.docsetsElsewhere(docsetPages, docsetCount)}{" "}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setTab("docs")}
+                    >
+                      {copy.ragView.docsetsOpenBtn}
+                    </button>
+                  </p>
+                )}
+              </>
+            )}
+
+            {tab === "docs" && (
+              <>
+                <div className="view-header">
+                  <h2 className="view-title">{copy.docsView.title}</h2>
+                  <p className="view-subtitle">{copy.docsView.subtitle}</p>
+                </div>
+
+                <DevDocsPanel
+                  copy={copy}
+                  onChanged={refreshAll}
+                  onError={(message) => setError(message)}
+                />
               </>
             )}
 
@@ -919,14 +1102,13 @@ export default function App() {
 
         {tab === "chat" && (
           <>
-            <ContextPanel copy={copy} documents={documents} useRag={useRag} />
-
             <Composer
               copy={copy}
               composerRef={composerRef}
               input={input}
               setInput={setInput}
               handleSend={handleSend}
+              handleStop={handleStop}
               sending={sending}
               useRag={useRag}
               documents={documents}
@@ -934,6 +1116,49 @@ export default function App() {
           </>
         )}
       </main>
+
+      {/* Deleting a conversation destroys writing, and the daemon keeps no
+          copy, so this is the one point of no return in the rail. It asks in
+          a dialog rather than in the row the way the model menu does: the row
+          is 24px tall in a scrolling list, with no space to say what is lost,
+          and a mis-click there would be silent. */}
+      <Dialog
+        open={pendingDelete !== null}
+        size="small"
+        title={copy.history.confirmTitle}
+        closeLabel={copy.history.confirmCancel}
+        onClose={() => setPendingDelete(null)}
+      >
+        <div className="confirm-form">
+          <p className="confirm-text">
+            {copy.history.confirmBody(pendingDelete?.title ?? "")}
+          </p>
+          <p className="confirm-note">
+            {copy.history.confirmCount(pendingDelete?.message_count ?? 0)}{" "}
+            {copy.history.confirmIrreversible}
+          </p>
+          <div className="confirm-actions">
+            <button
+              type="button"
+              className="action-btn"
+              data-autofocus
+              onClick={() => setPendingDelete(null)}
+            >
+              {copy.history.confirmCancel}
+            </button>
+            {/* data-autofocus goes to Cancel, not Delete: the dialog focuses
+                its first focusable, and landing on the destructive button
+                turns a reflex Enter into a deletion. */}
+            <button
+              type="button"
+              className="action-btn action-btn-danger"
+              onClick={confirmRemoveConversation}
+            >
+              {copy.history.confirmDelete}
+            </button>
+          </div>
+        </div>
+      </Dialog>
 
       <SettingsDialog
         copy={copy}
@@ -952,7 +1177,52 @@ export default function App() {
         setOpenrouterKey={setOpenrouterKey}
         handleSaveKeys={handleSaveKeys}
         keysFeedback={keysFeedback}
+        toolsEnabled={toolsEnabled}
+        onToggleTools={handleToggleTools}
+        fsRoots={fsRoots}
+        onUpdateFsRoots={handleUpdateFsRoots}
+        mode={mode}
+        changeMode={changeMode}
+        useRag={useRag}
+        setUseRag={setUseRag}
+        documents={documents}
+        localReady={localReady}
+        activeRssGb={activeRssGb}
+        plannedRamGb={plannedRamGb}
+        safeCeiling={safeCeiling}
+        hasReading={status !== null}
       />
+
+      {pendingApproval && (
+        <Dialog
+          open
+          title={copy.toolRun.approvalTitle}
+          closeLabel={copy.settings.close}
+          onClose={() => void resolveApproval(false)}
+          size="small"
+        >
+          <p>{copy.toolRun.approvalBody(pendingApproval.tool)}</p>
+          <p className="key-form-note">
+            {copy.toolRun.reason}: {pendingApproval.reason}
+          </p>
+          <div className="key-form-actions">
+            <button
+              type="button"
+              className="action-btn"
+              onClick={() => void resolveApproval(false)}
+            >
+              {copy.toolRun.deny}
+            </button>
+            <button
+              type="button"
+              className="action-btn action-btn-primary"
+              onClick={() => void resolveApproval(true)}
+            >
+              {copy.toolRun.allow}
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

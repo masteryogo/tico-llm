@@ -307,6 +307,68 @@ textarea {
   font-size: 13px;
 }
 
+/* A label that carries its own mark, for a row whose subject is a thing -
+   the document library - rather than a property of the app. */
+.settings-row-label-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-row-label-icon svg {
+  color: var(--muted);
+}
+
+/* The three routing modes, laid out rather than hidden behind a menu.
+
+   This replaces a badge that opened a pop-up in the top bar. In a dialog the
+   pop-up was the wrong shape twice over: `.dialog-body` scrolls, so an
+   absolutely positioned menu is clipped by it, and the width a menu saves is
+   width this panel was not short of. */
+.settings-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+
+.settings-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ease),
+    color var(--ease);
+}
+
+.settings-segment:hover {
+  color: var(--ink);
+}
+
+/* The chosen mode is marked by fill AND by weight: fill alone puts the one
+   piece of state this control carries behind colour perception. */
+.settings-segment-on {
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-segment:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* The control states the value it currently holds, not the one a click would
    switch to: a button reading "Claro" beside "Tema" while the screen is dark
    asks the user to work out which of the two it means. The aria-label carries
@@ -339,6 +401,237 @@ textarea {
 .settings-choice svg {
   width: 14px;
   height: 14px;
+}
+
+/* On/off as a switch: position and colour carry the state, so it reads the same
+   in either language. The thumb is always white; the track is the accent's
+   solid shade, which holds contrast on both themes. */
+.settings-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  cursor: pointer;
+  transition:
+    background-color var(--ease),
+    border-color var(--ease);
+}
+
+.settings-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform var(--ease);
+}
+
+.settings-switch[aria-checked="true"] {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+
+.settings-switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tools-active-title {
+  margin: 10px 0 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.tools-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tools-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.tools-item:last-child {
+  border-bottom: 0;
+}
+
+.tools-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tools-perm {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tools-perm:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.tools-perm[data-permission="deny"] {
+  color: var(--muted);
+}
+
+.tools-item-name {
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+
+.tools-item-provider {
+  margin-left: 8px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.tools-item-desc {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tools-status {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* --- Allowed filesystem roots ------------------------------------------ */
+
+.fs-roots-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fs-roots-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fs-roots-item:last-child {
+  border-bottom: 0;
+}
+
+.fs-roots-path {
+  /* A path is long and its tail -- the folder itself -- carries the meaning,
+     so it stays on one line and truncates at the start. */
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.fs-roots-remove {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.fs-roots-remove:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.fs-roots-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.fs-roots-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.fs-roots-input:focus-visible {
+  outline: none;
+  border-color: var(--hairline-strong);
+}
+
+.fs-roots-browse {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fs-roots-browse:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.fs-roots-submit {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fs-roots-submit:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.fs-roots-submit:not(:disabled):hover {
+  border-color: var(--hairline-strong);
 }
 
 .rail-top {
@@ -910,98 +1203,20 @@ textarea {
   box-shadow: var(--shadow-canvas);
 }
 
-/* Top instrument bar */
+/* Top instrument bar.
+
+   One group now, not two: routing, memory and retrieval moved to Settings,
+   so there is nothing to push to the far edge and nothing left to wrap. */
 .instrument-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
+  gap: 16px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--hairline);
   background: var(--canvas-bg);
   flex-shrink: 0;
 }
 
-/* The routing badge: a statement of where answers come from, that opens
-   the three choices. It replaced three permanent pills, which spent the
-   width of the bar on a setting most users choose once. */
-.route-badge-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.route-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--ease),
-    color var(--ease);
-}
-
-.route-badge:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-/* Fully local is the mode the product is built to defend, so it is the only
-   one the badge colours. Marking all three would make the colour mean
-   "a mode is set", which the badge already says by existing. */
-.route-badge-local {
-  border-color: var(--ok);
-  background: var(--ok-tint);
-  color: var(--ok);
-}
-
-.route-badge-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  min-width: 190px;
-  padding: 6px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-panel);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-canvas);
-}
-
-.route-badge-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.route-badge-row:hover {
-  background: var(--surface-hover);
-}
-
-.route-badge-row-active {
-  background: var(--accent-tint);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* Accessible document toggle switch */
 /* The model name, beside the wordmark, as the mockup places it.
 
    max-width plus ellipsis is deliberate: model ids run long
@@ -1143,8 +1358,7 @@ textarea {
   color: var(--err);
 }
 
-.instrument-left,
-.instrument-right {
+.instrument-left {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -1197,61 +1411,6 @@ textarea {
 .vram-chip-tight svg,
 .vram-chip-over svg {
   opacity: 1;
-}
-
-.doc-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px 5px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color var(--ease),
-    border-color var(--ease);
-}
-
-.doc-switch:hover {
-  background: var(--surface-hover);
-  border-color: var(--hairline-strong);
-}
-
-.doc-switch-icon {
-  display: inline-flex;
-  color: var(--muted);
-}
-
-.switch-track {
-  position: relative;
-  width: 30px;
-  height: 17px;
-  border-radius: var(--radius-pill);
-  background: var(--hairline-strong);
-  transition: background-color var(--ease);
-}
-
-.switch-track-on {
-  background: var(--accent-solid);
-}
-
-.switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: transform var(--ease);
-}
-
-.switch-track-on .switch-thumb {
-  transform: translateX(13px);
 }
 
 /* Scrollable stage */
@@ -1838,45 +1997,6 @@ textarea {
   color: var(--muted);
 }
 
-/* Context panel: two facts kept apart on purpose - how many documents are
-   indexed belongs to the library, whether they are consulted belongs to this
-   conversation, and the second can be false while the first is large. */
-.context-panel {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0 28px 6px;
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  border: 1px solid var(--hairline);
-}
-
-.context-panel-on {
-  background: var(--accent-tint);
-  border-color: var(--accent-ring);
-}
-
-.context-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.context-panel-on .context-state {
-  color: var(--accent);
-}
-
-.context-names {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-}
-
 /* Floating composer */
 .composer-wrap {
   flex-shrink: 0;
@@ -1970,6 +2090,106 @@ textarea {
   height: 15px;
 }
 
+/* While an answer streams the same button stops it. It stays on the lexicon
+   and drops the accent fill: a stop is a neutral escape, not the primary
+   action, and the accent is what the eye reads as "go".
+   It is also the only thing on screen that says work is still happening, so it
+   carries the motion: a hairline arc turning around a quiet square. The arc is
+   drawn by a mask instead of a border, which is what lets it be 1.5px thin at
+   any diameter - a border thick enough to see would ring the whole circle and
+   read as a heavy static frame, which is what this replaces. */
+.send-btn.is-stop {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  color: var(--ink-secondary);
+  box-shadow: none;
+}
+
+/* The full circle: the track the arc runs on. */
+.send-btn.is-stop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--hairline);
+  transition: border-color var(--ease);
+}
+
+/* The arc itself - a quarter turn of accent, masked out of a conic sweep. */
+.send-btn.is-stop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    var(--accent) 0deg,
+    var(--accent) 72deg,
+    transparent 150deg,
+    transparent 360deg
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.5px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.5px)
+  );
+  animation: stop-arc 1.15s linear infinite;
+}
+
+@keyframes stop-arc {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* The square breathes against the turning arc, so the button never looks
+   frozen between tokens. */
+.send-btn.is-stop svg {
+  width: 14px;
+  height: 14px;
+  animation: stop-pulse 1.9s ease-in-out infinite;
+}
+
+@keyframes stop-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+/* On hover the intent sharpens to "stop": the arc stills, the mark goes red. */
+.send-btn.is-stop:hover:not(:disabled) {
+  background: transparent;
+  color: var(--err);
+}
+
+.send-btn.is-stop:hover:not(:disabled)::after {
+  border-color: var(--hairline-hover);
+}
+
+.send-btn.is-stop:hover:not(:disabled)::before {
+  animation-play-state: paused;
+  opacity: 0.25;
+}
+
+.send-btn.is-stop:hover:not(:disabled) svg {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
 /* Section headers & specification ledgers */
 .view-header {
   display: flex;
@@ -2034,7 +2254,7 @@ textarea {
 }
 
 .models-columns {
-  grid-template-columns: minmax(190px, 1.8fr) 164px 124px 146px;
+  grid-template-columns: minmax(190px, 1.8fr) 164px 124px 200px;
 }
 
 .providers-columns {
@@ -2149,6 +2369,32 @@ textarea {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* A button that reads as a link, for navigation written into a sentence.
+ * It is a <button> and not an <a>: there is no URL behind it - it moves the
+ * app between screens - and an <a href="#"> would offer a real link's
+ * affordances (open in a new tab, copy address) that lead nowhere. The
+ * styling borrows the look; the element keeps the right semantics. */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--accent-hover);
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .field-group {
@@ -2373,7 +2619,7 @@ textarea {
 
 .cell-action {
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
 }
 
@@ -2386,4 +2632,420 @@ textarea {
 .ledger-row-action:focus-visible {
   background: var(--accent-tint, rgba(45, 212, 191, 0.08));
   outline: none;
+}
+
+/* Icon-only button and the "More" menu of a model row. */
+.action-btn-icon {
+  padding: 7px 8px;
+}
+
+.row-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-composer);
+}
+
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu-item:hover:not(:disabled),
+.row-menu-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.row-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.row-menu-item-danger {
+  color: var(--err);
+}
+
+.row-menu-item-danger:hover:not(:disabled),
+.row-menu-item-danger:focus-visible {
+  background: var(--err-tint);
+}
+
+.cell-action .action-btn {
+  white-space: nowrap;
+}
+
+/* DevDocs panel: the catalogue browser in the Documents tab.
+
+   The rows are a three-column grid rather than a table, because the last
+   column swaps between a button and a tag and a table cell would jump width
+   as a set finishes indexing. */
+.docset-online-tag {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-tint);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+}
+
+.docset-offline {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.docset-offline strong {
+  font-size: 13px;
+}
+
+.docset-job {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--accent-tint);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.docset-job-error {
+  background: var(--err-tint);
+  color: var(--err);
+}
+
+.docset-job-label {
+  /* A failed job carries the daemon's message, which can be a long sentence. */
+  overflow-wrap: anywhere;
+}
+
+.docset-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+
+.docset-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
+
+.docset-row:last-child {
+  border-bottom: none;
+}
+
+.docset-row:hover {
+  background: var(--surface-hover);
+}
+
+.docset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docset-size {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.docset-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.docset-tag-warn {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+/* The indexed list, shut by default. It follows .sources-disclosure, the
+   pattern already used for the citations under an answer: a native <details>,
+   so the open state survives a re-render without any state of its own. */
+.docset-disclosure {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.docset-summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.docset-summary:hover {
+  color: var(--ink);
+}
+
+.docset-disclosure[open] .docset-summary {
+  margin-bottom: 8px;
+}
+
+/* Body of a confirmation: a sentence naming what goes, a quieter line
+   counting the cost, and the two choices. It reuses .action-btn so the
+   destructive button looks the same here as in the model catalogue. */
+.confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 2px;
+}
+
+.confirm-text {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  /* A conversation title is the user's first sentence, cut at 52 chars, and
+     it must not push the dialog wider than its panel. */
+  overflow-wrap: anywhere;
+}
+
+.confirm-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+/* Pop-up for one engine's key, over the settings dialog. */
+.dialog-panel-small {
+  width: min(420px, 100%);
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 2px;
+}
+
+.key-form-state {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.key-form-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.key-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-feedback {
+  margin: 10px 0 0;
+}
+
+/* Tool-use activity shown under an assistant turn. */
+/* The run trace: what the model did on this machine before it answered.
+ *
+ * The permission system is only worth having if its record is legible, and the
+ * chips here before were not: four calls to the same tool drew four identical
+ * rows reading "tico-search_docs    read · usou", with the meta shoved to the
+ * far edge by space-between. Argument VALUES never leave the daemon, so the
+ * result preview is the one thing that tells two calls apart - which is why it
+ * gets the width, and why each row opens to the whole of it.
+ *
+ * Those rules also named three tokens that do not exist (--safe, --surface-2,
+ * --mono), so every one fell through to a hardcoded fallback and the component
+ * ignored the theme in both modes. Everything below is on the lexicon.
+ */
+.tool-trace {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--hairline);
+}
+
+.tool-trace-step {
+  position: relative;
+}
+
+/* The marker rides the rail; its fill is the status, so a successful step
+   needs no word beside it. */
+.tool-trace-step::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tool-trace-step[data-state="failed"]::before {
+  background: var(--warn);
+}
+
+.tool-trace-step[data-state="denied"]::before {
+  background: var(--canvas-bg);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.tool-trace-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-trace-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-trace-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tool-trace-name {
+  flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  transition: color var(--ease);
+}
+
+.tool-trace-summary:hover .tool-trace-name {
+  color: var(--ink);
+}
+
+.tool-trace-said {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Success is the quiet case: the word stays for screen readers only. */
+.tool-trace-step[data-state="ok"] .tool-trace-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.tool-trace-step[data-state="failed"] .tool-trace-status {
+  margin-right: 6px;
+  color: var(--warn);
+}
+
+.tool-trace-step[data-state="denied"] .tool-trace-status {
+  color: var(--muted);
+}
+
+.tool-trace-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 10px;
+}
+
+.tool-trace-args,
+.tool-trace-reason {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tool-trace-preview {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The one motion here answers a click, and nothing else moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .tool-trace-step details[open] .tool-trace-detail {
+    animation: tool-trace-open 140ms ease;
+  }
+}
+
+@keyframes tool-trace-open {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+/* An answer that used no tool must say so: silence here used to look exactly
+   like an answer grounded in a file it never opened. */
+.tool-trace-empty {
+  margin: 0 0 0.5rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
 }

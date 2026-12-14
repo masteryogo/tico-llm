@@ -170,7 +170,15 @@ class LocalRAGEngine:
         text: str,
         chunk_size: int = 900,
         overlap: int = 150,
+        embed: bool = True,
     ) -> IngestResult:
+        """Ingest text as one document.
+
+        ``embed=False`` indexes for BM25 only. Bulk sources - a DevDocs set is
+        thousands of pages - would otherwise run the local embedding model once
+        per chunk, which costs hours and buys nothing: that search path filters
+        by source after ranking and never reads a vector.
+        """
         content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         existing = self.storage.get_document_by_source(source)
         if existing and existing.content_hash == content_hash:
@@ -182,7 +190,7 @@ class LocalRAGEngine:
 
         embeddings: list[list[float] | None] | None = None
         embedded = False
-        if self.local_runtime is not None:
+        if embed and self.local_runtime is not None:
             vecs = await self.local_runtime.embed(chunks)
             if vecs and len(vecs) == len(chunks):
                 embeddings = list(vecs)
@@ -314,13 +322,35 @@ class LocalRAGEngine:
 _RAG_INSTRUCTION: dict[str, str] = {
     "en": (
         "Use the excerpts below, taken from the user's local documents, to answer "
-        "accurately. Cite the source when you use an excerpt. If the answer is not "
-        "in the documents, say so plainly."
+        "accurately. Cite the source when you use an excerpt."
     ),
     "pt-BR": (
         "Use os trechos abaixo, retirados dos documentos locais do usuário, para "
-        "responder com precisão. Cite a fonte quando usar um trecho. Se a resposta "
-        "não estiver nos documentos, diga isso claramente."
+        "responder com precisão. Cite a fonte quando usar um trecho."
+    ),
+}
+
+# How the retrieval instruction ends decides what the model does when the
+# excerpts miss. Without tools, giving up is the honest answer. With tools, the
+# same sentence is a dead end: it tells the model to stop one step before the
+# tool that would have found the answer -- and retrieval misses often, since a
+# question about the project's LICENSE happily matches an indexed GNU licence.
+_RAG_CLOSING: dict[str, str] = {
+    "en": "If the answer is not in the documents, say so plainly.",
+    "pt-BR": "Se a resposta não estiver nos documentos, diga isso claramente.",
+}
+_RAG_CLOSING_WITH_TOOLS: dict[str, str] = {
+    "en": (
+        "These excerpts are a starting point, not a boundary. If the answer is "
+        "not among them, use the available tools to look for it -- read the "
+        "file, list the directory, search again -- and only say you could not "
+        "find it after the tools have come up empty."
+    ),
+    "pt-BR": (
+        "Estes trechos são um ponto de partida, não um limite. Se a resposta não "
+        "estiver neles, use as ferramentas disponíveis para procurá-la -- leia o "
+        "arquivo, liste o diretório, busque de novo -- e só diga que não "
+        "encontrou depois que as ferramentas não tiverem achado nada."
     ),
 }
 
@@ -335,6 +365,8 @@ _RAG_SOURCE_LABEL: dict[str, dict[str, str]] = {
 def augment_messages_with_rag(
     messages: list[dict[str, Any]],
     chunks: list[RetrievedChunk],
+    *,
+    tools_available: bool = False,
 ) -> list[dict[str, Any]]:
     """Inject retrieved local document excerpts into the system prompt cleanly."""
     if not chunks:
@@ -346,8 +378,14 @@ def augment_messages_with_rag(
         f"{c.content}"
         for i, c in enumerate(chunks, start=1)
     ]
+    locale = active_locale()
+    closing = (
+        _RAG_CLOSING_WITH_TOOLS[locale] if tools_available else _RAG_CLOSING[locale]
+    )
     rag_instruction = (
-        _RAG_INSTRUCTION[active_locale()] + "\n\n" + "\n\n---\n\n".join(context_blocks)
+        f"{_RAG_INSTRUCTION[locale]} {closing}"
+        + "\n\n"
+        + "\n\n---\n\n".join(context_blocks)
     )
 
     updated = [dict(m) for m in messages]

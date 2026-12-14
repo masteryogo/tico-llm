@@ -119,6 +119,13 @@ impl Endpoint {
 
 // --- Health probe --------------------------------------------------------
 
+/// Lowest `api_version` this app can talk to.
+///
+/// Bumped together with `API_VERSION` in `tico_llm/core/server.py` whenever
+/// this app starts relying on an endpoint or config field the previous
+/// contract lacked.
+const REQUIRED_API_VERSION: u64 = 1;
+
 /// What answered at the endpoint.
 #[derive(Clone, Debug, PartialEq)]
 enum Probe {
@@ -128,6 +135,13 @@ enum Probe {
     Foreign,
     /// A Tico daemon answered.
     Tico { auth_required: bool },
+    /// A Tico daemon answered, but an older one than this app needs.
+    ///
+    /// Worth a variant of its own because it is the most dangerous answer:
+    /// it looks healthy. Attaching to it means every setting this app sends
+    /// for a field that build does not know is accepted and discarded, with
+    /// no error anywhere -- the UI simply never changes.
+    Stale { api_version: u64 },
 }
 
 /// Issue a minimal HTTP/1.1 GET to `/health` and classify the responder.
@@ -184,6 +198,15 @@ fn probe(endpoint: &Endpoint) -> Probe {
     };
     if json.get("service").and_then(|v| v.as_str()) != Some(SERVICE_NAME) {
         return Probe::Foreign;
+    }
+    // A daemon older than the field reports nothing, and 0 is the honest
+    // reading: it predates the contract entirely.
+    let api_version = json
+        .get("api_version")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if api_version < REQUIRED_API_VERSION {
+        return Probe::Stale { api_version };
     }
     Probe::Tico {
         auth_required: json
@@ -280,6 +303,17 @@ fn try_spawn(program: &str, endpoint: &Endpoint) -> Option<Child> {
     cmd.spawn().ok()
 }
 
+/// Start a daemon, reporting which program on PATH actually ran.
+///
+/// The name matters for the error message: when the daemon that comes up is
+/// still too old, the only useful thing to say is *which executable* needs
+/// reinstalling, and PATH is where the wrong one hides.
+fn spawn_daemon(endpoint: &Endpoint) -> Option<(Child, &'static str)> {
+    try_spawn("tico", endpoint)
+        .map(|c| (c, "tico"))
+        .or_else(|| try_spawn("python", endpoint).map(|c| (c, "python -m tico_llm.cli.main")))
+}
+
 /// Resolve the daemon, reusing a running one, starting a local one if needed.
 fn bootstrap(endpoint: &Endpoint) -> (Bootstrap, Option<Child>) {
     let report =
@@ -323,49 +357,96 @@ fn bootstrap(endpoint: &Endpoint) -> (Bootstrap, Option<Child>) {
             ),
             None,
         ),
-        Probe::Unreachable => {
-            let child = try_spawn("tico", endpoint).or_else(|| try_spawn("python", endpoint));
-            let Some(child) = child else {
-                return (
-                    report(
-                        false,
-                        false,
-                        false,
-                        Some("not_installed"),
-                        Some(
-                            "Could not start the daemon: neither `tico` nor `python` \
-                             was found on PATH. Install Tico (`pip install tico-llm`) \
-                             and reopen this app."
-                                .into(),
-                        ),
-                    ),
-                    None,
-                );
-            };
+        // A stale daemon we cannot replace from here: say so rather than
+        // attach, because attaching is the silent failure this guards.
+        Probe::Stale { api_version } if !endpoint.is_local() => (
+            report(
+                false,
+                false,
+                false,
+                Some("remote_stale"),
+                Some(format!(
+                    "The daemon at {} serves API v{api_version}, and this app needs \
+                     v{REQUIRED_API_VERSION}. Update Tico on that machine.",
+                    endpoint.url()
+                )),
+            ),
+            None,
+        ),
+        // Local, stale, and replaceable: start our own. `tico serve` claims
+        // the port itself -- stopping the old daemon is its job, not ours.
+        Probe::Stale { api_version } => start_daemon(endpoint, &report, Some(api_version)),
+        Probe::Unreachable => start_daemon(endpoint, &report, None),
+    }
+}
 
-            match wait_until_ready(endpoint, STARTUP_TIMEOUT) {
-                Probe::Tico { auth_required } => {
-                    (report(true, true, auth_required, None, None), Some(child))
-                }
-                other => {
-                    let detail = if other == Probe::Foreign {
-                        "The daemon started but another service answered first."
-                    } else {
-                        "The daemon was started but never became ready. \
-                         Run `tico serve` in a terminal to see why."
-                    };
-                    (
-                        report(
-                            false,
-                            true,
-                            false,
-                            Some("startup_failed"),
-                            Some(detail.into()),
-                        ),
-                        Some(child),
-                    )
-                }
-            }
+/// Spawn a daemon and classify what came up.
+///
+/// `replacing` carries the version of the stale daemon this is meant to
+/// displace, which changes what failure means: if the replacement is *also*
+/// stale, the problem is not a crash but the wrong Tico on PATH, and only
+/// naming it gets the user unstuck.
+fn start_daemon(
+    endpoint: &Endpoint,
+    report: &dyn Fn(bool, bool, bool, Option<&str>, Option<String>) -> Bootstrap,
+    replacing: Option<u64>,
+) -> (Bootstrap, Option<Child>) {
+    let Some((child, program)) = spawn_daemon(endpoint) else {
+        return (
+            report(
+                false,
+                false,
+                false,
+                Some("not_installed"),
+                Some(
+                    "Could not start the daemon: neither `tico` nor `python` \
+                     was found on PATH. Install Tico (`pip install tico-llm`) \
+                     and reopen this app."
+                        .into(),
+                ),
+            ),
+            None,
+        );
+    };
+
+    match wait_until_ready(endpoint, STARTUP_TIMEOUT) {
+        Probe::Tico { auth_required } => {
+            (report(true, true, auth_required, None, None), Some(child))
+        }
+        Probe::Stale { api_version } => {
+            // The decisive case. Two Ticos exist -- the source tree and a
+            // frozen copy on PATH -- and `tico` resolves to the old one, so
+            // the replacement is the same build as what it replaced. No
+            // amount of retrying fixes an installation, so stop and name it.
+            let detail = match replacing {
+                Some(_) => format!(
+                    "Started `{program}`, but it serves API v{api_version} and this app \
+                     needs v{REQUIRED_API_VERSION}. The Tico on your PATH is an older \
+                     build than this app. Reinstall it (for a source checkout: \
+                     `uv tool install --force --editable .`) and reopen this app."
+                ),
+                None => format!(
+                    "The daemon at {} serves API v{api_version}; this app needs \
+                     v{REQUIRED_API_VERSION}. Update Tico and reopen this app.",
+                    endpoint.url()
+                ),
+            };
+            (
+                report(false, true, false, Some("stale_daemon"), Some(detail)),
+                Some(child),
+            )
+        }
+        other => {
+            let detail = if other == Probe::Foreign {
+                "The daemon started but another service answered first."
+            } else {
+                "The daemon was started but never became ready. \
+                 Run `tico serve` in a terminal to see why."
+            };
+            (
+                report(false, true, false, Some("startup_failed"), Some(detail.into())),
+                Some(child),
+            )
         }
     }
 }
@@ -387,6 +468,32 @@ fn daemon_bootstrap(state: tauri::State<'_, Bootstrap>) -> Bootstrap {
     state.inner().clone()
 }
 
+/// Open the system folder picker and return the chosen path.
+///
+/// `None` means the user cancelled, which is an ordinary answer and not an
+/// error: the caller simply leaves the field as it was.
+///
+/// The dialog is opened on a blocking thread. Its native event loop does not
+/// return until the user decides, and running that where Tauri drives the
+/// webview would freeze the window for as long as the picker is open.
+#[tauri::command]
+async fn pick_folder(window: tauri::Window, title: String) -> Option<String> {
+    // Parenting the dialog to the app window is what makes it modal and keeps
+    // it from opening behind the app, where it looks like a hang.
+    tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .set_parent(&window)
+            .pick_folder()
+            // Lossy is right here: a path that cannot round-trip through UTF-8
+            // could not be sent to the daemon as JSON anyway.
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let endpoint = Endpoint::resolve();
@@ -398,7 +505,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             daemon_url,
             daemon_token,
-            daemon_bootstrap
+            daemon_bootstrap,
+            pick_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tico desktop app");

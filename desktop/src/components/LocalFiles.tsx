@@ -19,19 +19,30 @@ const LISTED = 4;
  * second question to the context line above the composer, which is where it
  * can be answered for a specific reply. Two places, two different questions,
  * neither of them guessing.
+ *
+ * `documents` holds what the user ingested, never docset pages: those are a
+ * different corpus read by a different tool (`search_docs` against DevDocs,
+ * not `rag_search` against these), and listing them together taught the
+ * reader that one search covered both. They are named by count instead, which
+ * says they exist without pretending they are the same thing.
  */
 export type LocalFilesProps = {
   copy: UiCopy;
   documents: DocumentRecord[];
+  docsetCount: number;
   useRag: boolean;
   openLibrary: () => void;
+  /** Two corpora, two screens: this one opens the DevDocs library. */
+  openDocsets: () => void;
 };
 
 export function LocalFiles({
   copy,
   documents,
+  docsetCount,
   useRag,
   openLibrary,
+  openDocsets,
 }: LocalFilesProps) {
   const { named, extra } = summarizeContext(
     documents.map((d) => d.title),
@@ -67,12 +78,30 @@ export function LocalFiles({
             </button>
           )}
 
-          <p
-            className={`rail-files-state ${useRag ? "rail-files-state-on" : ""}`}
-          >
-            {useRag ? copy.context.consulted : copy.context.indexedOnly}
-          </p>
+          {/* Only while the documents are actually being consulted. With
+              search off there is nothing to report here: the section already
+              says these files are indexed, and a second line restating it in
+              other words was noise. */}
+          {useRag && (
+            <p className="rail-files-state rail-files-state-on">
+              {copy.context.consulted}
+            </p>
+          )}
         </>
+      )}
+
+      {/* Outside the branch above on purpose. Docsets are indexed whether or
+          not the user ingested anything of their own, and showing "nothing
+          indexed yet" beside a thousand indexed DevDocs pages would be the
+          one thing this section must never do: misreport the index.
+
+          It opens the DevDocs library, not this section's own screen: a row
+          that counts one corpus and then opens another is a lie told by a
+          click. */}
+      {docsetCount > 0 && (
+        <button type="button" className="rail-files-more" onClick={openDocsets}>
+          {copy.files.docsets(docsetCount)}
+        </button>
       )}
     </div>
   );

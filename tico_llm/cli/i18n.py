@@ -185,6 +185,29 @@ EN: Final[dict[str, str]] = {
         "Only expose it on a trusted network.[/muted]"
     ),
     "serve.stop_hint": "[muted]Press Ctrl+C to stop the server.[/muted]",
+    # --- takeover ---
+    "serve.takeover_replacing": (
+        "Replacing the daemon on port {port}: it serves API v{old}, this build "
+        "serves v{new}."
+    ),
+    "serve.takeover_done": "[ok]Stale daemon stopped[/ok] (pid {pid}).",
+    "serve.takeover_failed_title": "Stale Daemon Will Not Release Port {port}",
+    "serve.takeover_failed_body": (
+        "A Tico daemon serving API v{old} holds port {port} and did not stop "
+        "when asked. Attaching to it would mean settings silently ignored."
+    ),
+    "serve.takeover_failed_fix": "Stop pid {pid} yourself, then start Tico again.",
+    "serve.port_busy_title": "Port {port} Already in Use",
+    "serve.port_busy_body": (
+        "Something that is not Tico answers on port {port}. Tico will not stop "
+        "a process it cannot identify."
+    ),
+    "serve.port_busy_fix": "Free the port, or pass `--port` with another one.",
+    "serve.already_running_title": "Tico Is Already Running on Port {port}",
+    "serve.already_running_body": (
+        "The daemon there serves the same API (v{api}), so it was left alone."
+    ),
+    "serve.already_running_fix": "Use it as it is, or stop it before starting another.",
     "serve.endpoint_label": "OpenAI endpoint",
     "serve.docs_label": "Swagger docs",
     "serve.mode_label": "Active mode",
@@ -241,6 +264,25 @@ EN: Final[dict[str, str]] = {
     "rag.no_hits": "No passages found for '",
     "rag.index_first": "Index documents first with `tico rag add <path>`",
     "rag.hits_for": " passage(s) for '",
+    # --- tools ---
+    "tools.group_help": (
+        "Inspect the model's tools (MCP servers + DevDocs offline docs)."
+    ),
+    "tools.list_help": "List the tools currently available to the model.",
+    "tools.list_header": "{count} tool(s) available",
+    "tools.none": "No tools available.",
+    "tools.disabled_note": (
+        "Tools are disabled. Set tools_enabled: true in ~/.tico/config.json."
+    ),
+    "tools.errors_header": "Providers that failed to load:",
+    "tools.index_help": "Index a DevDocs db.json file into offline docs search.",
+    "tools.path_arg_help": "Path to a db.json already on disk. Omit to download the docset.",
+    "tools.slug_help": "Docset slug to tag entries with (e.g. python, rust).",
+    "tools.path_not_found_title": "File not found",
+    "tools.indexed_docset": "Indexed {count} entries from docset '{slug}'.",
+    "tools.fetch_help": "Download the docset db.json from DevDocs before indexing.",
+    "tools.fetch_failed": "Could not download docset '{slug}'",
+    "tools.fetched": "Downloaded {bytes} bytes for docset '{slug}'.",
     "service.group_help": (
         "Start the daemon automatically when you sign in."
     ),
@@ -360,6 +402,14 @@ EN: Final[dict[str, str]] = {
     "tui.notice.unknown_command": "Unknown command `{cmd}` - type /help or F1",
     "tui.notice.pick_conversation": "Pick a conversation in the side panel (Ctrl+B closes it)",
     "tui.error.generation_failed": "**Could not generate a response:** `{error}`",
+    "tui.tools.approval_title": "Allow tool?",
+    "tui.tools.approval_body": "The model wants to run `{tool}` ({access}).",
+    "tui.tools.reason": "Reason: {reason}",
+    "tui.tools.approval_footer": "y = allow    n = deny",
+    "tui.tools.allow": "allow",
+    "tui.tools.deny": "deny",
+    "tui.tools.step_ran": "> 🔧 ran `{tool}` · {access}\n\n",
+    "tui.tools.step_denied": "> ⛔ denied `{tool}` · {access}\n\n",
     "tui.error.connection": "**Daemon connection error:** `{error}`",
     "chat.starting_daemon": "Starting the local daemon at {host}:{port}...",
     "chat.banner": "[strong]Tico[/strong] [muted]v{version} {mode} /help for commands[/muted]",
@@ -577,6 +627,30 @@ PT_BR: Final[dict[str, str]] = {
         "Exponha apenas em rede confiável.[/muted]"
     ),
     "serve.stop_hint": "[muted]Pressione Ctrl+C para encerrar o servidor.[/muted]",
+    # --- takeover ---
+    "serve.takeover_replacing": (
+        "Substituindo o daemon da porta {port}: ele serve a API v{old} e esta "
+        "versão serve a v{new}."
+    ),
+    "serve.takeover_done": "[ok]Daemon antigo encerrado[/ok] (pid {pid}).",
+    "serve.takeover_failed_title": "Daemon Antigo Não Libera a Porta {port}",
+    "serve.takeover_failed_body": (
+        "Um daemon Tico que serve a API v{old} ocupa a porta {port} e não parou "
+        "quando foi solicitado. Conectar a ele faria suas configurações serem "
+        "ignoradas em silêncio."
+    ),
+    "serve.takeover_failed_fix": "Encerre o pid {pid} manualmente e inicie o Tico de novo.",
+    "serve.port_busy_title": "A Porta {port} Já Está em Uso",
+    "serve.port_busy_body": (
+        "Algo que não é o Tico responde na porta {port}. O Tico não encerra um "
+        "processo que não consegue identificar."
+    ),
+    "serve.port_busy_fix": "Libere a porta, ou passe `--port` com outra.",
+    "serve.already_running_title": "O Tico Já Está Rodando na Porta {port}",
+    "serve.already_running_body": (
+        "O daemon de lá serve a mesma API (v{api}), então foi preservado."
+    ),
+    "serve.already_running_fix": "Use o que está no ar, ou encerre-o antes de subir outro.",
     "serve.endpoint_label": "Endpoint OpenAI",
     "serve.docs_label": "Swagger Docs",
     "serve.mode_label": "Modo ativo",
@@ -633,6 +707,25 @@ PT_BR: Final[dict[str, str]] = {
     "rag.no_hits": "Nenhum trecho encontrado para '",
     "rag.index_first": "Indexe documentos antes com `tico rag add <caminho>`",
     "rag.hits_for": " trecho(s) para '",
+    # --- tools ---
+    "tools.group_help": (
+        "Inspeciona as ferramentas do modelo (servidores MCP + docs offline DevDocs)."
+    ),
+    "tools.list_help": "Lista as ferramentas disponíveis para o modelo agora.",
+    "tools.list_header": "{count} ferramenta(s) disponível(is)",
+    "tools.none": "Nenhuma ferramenta disponível.",
+    "tools.disabled_note": (
+        "As ferramentas estão desligadas. Defina tools_enabled: true em ~/.tico/config.json."
+    ),
+    "tools.errors_header": "Provedores que falharam ao carregar:",
+    "tools.index_help": "Indexa um arquivo db.json do DevDocs na busca de docs offline.",
+    "tools.path_arg_help": "Caminho para um db.json já em disco. Omita para baixar o docset.",
+    "tools.slug_help": "Slug do docset para marcar as entradas (ex.: python, rust).",
+    "tools.path_not_found_title": "Arquivo não encontrado",
+    "tools.indexed_docset": "Indexadas {count} entradas do docset '{slug}'.",
+    "tools.fetch_help": "Baixa o db.json do docset no DevDocs antes de indexar.",
+    "tools.fetch_failed": "Não foi possível baixar o docset '{slug}'",
+    "tools.fetched": "Baixados {bytes} bytes do docset '{slug}'.",
     "service.group_help": (
         "Inicia o daemon automaticamente quando você entra na sessão."
     ),
@@ -753,6 +846,14 @@ PT_BR: Final[dict[str, str]] = {
     "tui.notice.unknown_command": "Comando desconhecido `{cmd}` - digite /help ou F1",
     "tui.notice.pick_conversation": "Escolha uma conversa no painel lateral (Ctrl+B fecha)",
     "tui.error.generation_failed": "**Não foi possível gerar a resposta:** `{error}`",
+    "tui.tools.approval_title": "Permitir ferramenta?",
+    "tui.tools.approval_body": "O modelo quer executar `{tool}` ({access}).",
+    "tui.tools.reason": "Motivo: {reason}",
+    "tui.tools.approval_footer": "y = permitir    n = negar",
+    "tui.tools.allow": "permitir",
+    "tui.tools.deny": "negar",
+    "tui.tools.step_ran": "> 🔧 usou `{tool}` · {access}\n\n",
+    "tui.tools.step_denied": "> ⛔ negada `{tool}` · {access}\n\n",
     "tui.error.connection": "**Erro de conexão com o daemon:** `{error}`",
     "chat.starting_daemon": "Iniciando o daemon local em {host}:{port}...",
     "chat.banner": "[strong]Tico[/strong] [muted]v{version} {mode} /help para comandos[/muted]",

@@ -309,6 +309,16 @@ export function SendIcon(props: IconProps) {
   );
 }
 
+/* The mark fills its viewBox, unlike the stroked icons around it: it is read as
+   a shape, not a glyph, so its drawn size is its rendered size. */
+export function StopIcon(props: IconProps) {
+  return (
+    <BaseIcon size={13} {...props}>
+      <rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="currentColor" />
+    </BaseIcon>
+  );
+}
+
 export function CopyIcon(props: IconProps) {
   return (
     <BaseIcon size={12.5} {...props}>
@@ -515,5 +525,15 @@ export function TicoMark(props: SVGProps<SVGSVGElement>) {
         d="M15 0h46v8h15v32H61v8H15v-8H0V8h15z M31 17h14v14H31z"
       />
     </svg>
+  );
+}
+
+export function MoreIcon(props: IconProps) {
+  return (
+    <BaseIcon size={15} {...props}>
+      <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+      <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
+    </BaseIcon>
   );
 }

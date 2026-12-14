@@ -31,9 +31,11 @@ export type DialogProps = {
   closeLabel: string;
   onClose: () => void;
   children: ReactNode;
+  /** `small` is a narrow pop-up for a single field. */
+  size?: "small";
 };
 
-export function Dialog({ open, title, closeLabel, onClose, children }: DialogProps) {
+export function Dialog({ open, title, closeLabel, onClose, children, size }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -43,7 +45,11 @@ export function Dialog({ open, title, closeLabel, onClose, children }: DialogPro
     if (!open) return;
 
     openerRef.current = document.activeElement as HTMLElement | null;
-    const first = panelRef.current?.querySelector<HTMLElement>(FOCUSABLE);
+    // A dialog built around one field marks it, so the caret lands there
+    // instead of on the close button that comes first in the DOM.
+    const first =
+      panelRef.current?.querySelector<HTMLElement>("[data-autofocus]") ??
+      panelRef.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panelRef.current)?.focus();
 
     function onTab(e: KeyboardEvent) {
@@ -76,7 +82,7 @@ export function Dialog({ open, title, closeLabel, onClose, children }: DialogPro
   return (
     <div className="dialog-backdrop">
       <div
-        className="dialog-panel"
+        className={size === "small" ? "dialog-panel dialog-panel-small" : "dialog-panel"}
         role="dialog"
         aria-modal="true"
         aria-label={title}

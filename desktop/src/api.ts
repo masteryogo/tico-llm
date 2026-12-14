@@ -92,6 +92,74 @@ export interface PublicConfig {
   groq_model: string;
   gemini_model: string;
   openrouter_model: string;
+  tools_enabled: boolean;
+  tool_fs_roots: string | null;
+  /**
+   * The same roots, already split by the daemon. The raw string is joined with
+   * the platform's path separator, which this layer has no way to know, so the
+   * list is what the UI reads and writes.
+   */
+  tool_fs_roots_list: string[];
+  tool_max_iterations: number;
+  tool_overrides: Record<string, "allow" | "ask" | "deny">;
+  mcp_servers: McpServerView[];
+}
+
+export interface McpServerView {
+  name: string;
+  command: string;
+  args: string[];
+  enabled: boolean;
+  /** Only the keys of the server's env are exposed; values never leave the daemon. */
+  env_keys: string[];
+}
+
+export interface ToolStep {
+  tool: string;
+  arguments_keys: string[];
+  access: "read" | "write" | "exec";
+  permission: "allow" | "ask" | "deny";
+  executed: boolean;
+  reason: string;
+  is_error: boolean;
+  content_preview: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  raw_name: string;
+  provider: string;
+  description: string;
+  access: "read" | "write" | "exec";
+  /** What happens when the model calls it: the override if set, else the default for its access. */
+  permission: "allow" | "ask" | "deny";
+  overridden: boolean;
+}
+
+export interface ToolsListing {
+  enabled: boolean;
+  tools: ToolInfo[];
+  /** The saved per-tool choices; the whole map must be sent back on a change. */
+  overrides: Record<string, "allow" | "ask" | "deny">;
+  /** Providers that failed to list their tools, by provider name. */
+  errors: Record<string, string>;
+  /**
+   * Whether the loaded model's chat template declares tools. `false` means the
+   * tool list below is handed to the model and silently dropped: it answers
+   * from memory and sounds just as sure. `null` when no model is loaded or the
+   * question could not be answered.
+   */
+  model_supports_tools?: boolean | null;
+  /** The model the answer above refers to. */
+  model_id?: string | null;
+}
+
+export interface ToolApproval {
+  id: string;
+  tool: string;
+  access: "read" | "write" | "exec";
+  reason: string;
+  arguments_keys: string[];
 }
 
 export interface DaemonStatus {
@@ -133,6 +201,7 @@ export interface ChatMessage {
   fallback_used?: boolean;
   latency_ms?: number | null;
   rag_sources?: RetrievedChunk[];
+  tool_steps?: ToolStep[];
 }
 
 export interface DocumentRecord {
@@ -153,6 +222,41 @@ export interface RetrievedChunk {
   method: "bm25" | "hybrid";
 }
 
+/** One documentation set as the DevDocs catalogue publishes it. */
+export interface DocsetItem {
+  slug: string;
+  name: string;
+  version: string;
+  release: string;
+  /** Size of the download, used to warn before a 100 MB fetch. */
+  db_size: number;
+  /** Licence line DevDocs asks to be shown with the content. */
+  attribution: string;
+  installed: boolean;
+  /** Over the daemon's ceiling, so the daemon would refuse it. */
+  too_large: boolean;
+}
+
+export interface InstalledDocset {
+  slug: string;
+  documents: number;
+  chunks: number;
+}
+
+/** Progress of the single indexing job the daemon runs at a time. */
+export interface DocsetJob {
+  slug: string;
+  label: string;
+  phase: "downloading" | "indexing" | "done" | "error" | "cancelled";
+  downloaded_bytes: number;
+  total_bytes: number;
+  entries_done: number;
+  entries_total: number;
+  error: string | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
 /** How the shell resolved the daemon, and whether it is usable. */
 export interface Bootstrap {
   url: string;
@@ -169,6 +273,26 @@ const FALLBACK_URL = import.meta.env.VITE_TICO_URL ?? "http://127.0.0.1:8000";
 
 let daemonUrl = FALLBACK_URL;
 let authToken: string | null = null;
+let insideShell = false;
+
+/** Whether the Tauri shell is present, and so whether native dialogs exist. */
+export function hasNativePicker(): boolean {
+  return insideShell;
+}
+
+/**
+ * Open the system folder picker; `null` when the user cancels or when there is
+ * no shell to ask. Callers treat both the same way: leave the field alone.
+ */
+export async function pickFolder(title: string): Promise<string | null> {
+  if (!insideShell) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (await invoke<string | null>("pick_folder", { title })) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Ask the Rust shell where the daemon is and which token to present.
@@ -184,8 +308,12 @@ export async function initDaemonConnection(): Promise<Bootstrap> {
     const report = await invoke<Bootstrap>("daemon_bootstrap");
     daemonUrl = report.url;
     authToken = await invoke<string | null>("daemon_token");
+    // Reaching this line proves the shell is there, which is the only way to
+    // know whether native commands such as the folder picker can be offered.
+    insideShell = true;
     return report;
   } catch {
+    insideShell = false;
     daemonUrl = FALLBACK_URL;
     authToken = null;
     return {
@@ -242,6 +370,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  getTools: () => jsonFetch<ToolsListing>("/api/tools"),
+  resolveToolApproval: (id: string, approved: boolean) =>
+    jsonFetch<{ approval_id: string; approved: boolean }>(
+      `/v1/tool_approvals/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+    ),
   listConversations: () => jsonFetch<Conversation[]>("/api/conversations"),
   createConversation: (title = "Nova conversa") =>
     jsonFetch<Conversation>("/api/conversations", {
@@ -269,6 +403,28 @@ export const api = {
     jsonFetch<{ deleted: boolean }>(`/api/rag/documents/${id}`, {
       method: "DELETE",
     }),
+  /**
+   * The DevDocs catalogue. The one call here that needs the internet: it
+   * throws a DaemonError with code "devdocs_offline" when the daemon cannot
+   * reach devdocs.io, which the caller shows as such.
+   */
+  getDocsetCatalog: () =>
+    jsonFetch<{ items: DocsetItem[]; max_db_bytes: number }>("/api/devdocs/catalog"),
+  getInstalledDocsets: () => jsonFetch<InstalledDocset[]>("/api/devdocs/installed"),
+  getDocsetJob: () =>
+    jsonFetch<{ job: DocsetJob | null; busy: boolean }>("/api/devdocs/job"),
+  indexDocset: (slug: string) =>
+    jsonFetch<DocsetJob>("/api/devdocs/index", {
+      method: "POST",
+      body: JSON.stringify({ slug }),
+    }),
+  cancelDocsetJob: () =>
+    jsonFetch<{ cancelled: boolean }>("/api/devdocs/cancel", { method: "POST" }),
+  removeDocset: (slug: string) =>
+    jsonFetch<{ slug: string; removed: number }>(
+      `/api/devdocs/${encodeURIComponent(slug)}`,
+      { method: "DELETE" },
+    ),
   searchRag: (query: string, top_k = 5) =>
     jsonFetch<RetrievedChunk[]>("/api/rag/search", {
       method: "POST",
@@ -277,6 +433,13 @@ export const api = {
 };
 
 import { PacedEmitter } from "./streamPacing";
+
+/** True when a rejection came from an AbortController, not from the daemon. */
+export function isAbort(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === "AbortError"
+    : (err as { name?: string } | null)?.name === "AbortError";
+}
 
 export interface StreamMeta {
   provider: string;
@@ -293,6 +456,21 @@ export async function streamChat(
     use_rag: boolean;
     conversation_id: string | null;
     model?: string;
+    /** Run the server-side tool loop (requires tools_enabled in config). */
+    use_tools?: boolean;
+    /** Ask for interactive approval of write/exec tools instead of denying. */
+    interactive?: boolean;
+    /**
+     * UI locale ("pt-BR", "en"). Declaring it makes the model answer in that
+     * language instead of drifting to English after an English tool result.
+     */
+    language?: string;
+    /**
+     * Aborts the request and the body reader. The daemon notices the closed
+     * body and runs the cleanup in _stream_tool_loop's finally, so no extra
+     * cancel endpoint is needed.
+     */
+    signal?: AbortSignal;
   },
   callbacks: {
     onMeta: (meta: StreamMeta) => void;
@@ -304,10 +482,15 @@ export async function streamChat(
     onToken: (token: string) => void;
     /** True while a block is being held, so the caller can show a `...`. */
     onHolding?: (holding: boolean) => void;
+    /** A tool call happened (streaming tool loop). */
+    onToolStep?: (step: ToolStep) => void;
+    /** A write/exec tool is waiting for the user to allow or deny it. */
+    onToolApproval?: (approval: ToolApproval) => void;
   }
 ): Promise<void> {
   const resp = await fetch(`${daemonUrl}/v1/chat/completions`, {
     method: "POST",
+    signal: params.signal,
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
       model: params.model ?? "auto",
@@ -316,6 +499,9 @@ export async function streamChat(
       use_rag: params.use_rag,
       conversation_id: params.conversation_id,
       stream: true,
+      use_tools: params.use_tools ?? false,
+      interactive: params.interactive ?? false,
+      language: params.language ?? null,
     }),
   });
 
@@ -365,6 +551,14 @@ export async function streamChat(
         if (raw === "[DONE]") return;
         try {
           const parsed = JSON.parse(raw);
+          if (parsed.tico_tool_step) {
+            callbacks.onToolStep?.(parsed.tico_tool_step as ToolStep);
+            continue;
+          }
+          if (parsed.tico_tool_approval) {
+            callbacks.onToolApproval?.(parsed.tico_tool_approval as ToolApproval);
+            continue;
+          }
           if (parsed.tico || parsed.rag_sources) {
             callbacks.onMeta({
               provider: parsed.tico?.provider ?? baseMeta.provider,
@@ -383,6 +577,11 @@ export async function streamChat(
         }
       }
     }
+  } catch (err) {
+    // An abort is the user stopping the answer, not a failure: the text held
+    // by the pacer is still flushed below, so the partial reply stays on screen.
+    if (!isAbort(err)) throw err;
+    await reader.cancel().catch(() => {});
   } finally {
     clearInterval(ticker);
     // The tail of a response only ever reaches the caller through flush();

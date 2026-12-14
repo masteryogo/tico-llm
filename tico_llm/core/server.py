@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,11 +32,16 @@ from tico_llm.core.catalog import (
     recommend_model,
 )
 from tico_llm.core.config import (
+    MCPServerConfig,
     RoutingMode,
     TicoSettings,
+    ToolPermission,
+    join_fs_roots,
     load_settings,
     save_persisted_config,
 )
+from tico_llm.core.daemon_record import clear_record, write_record
+from tico_llm.core.devdocs_jobs import DocsetIndexer
 from tico_llm.core.errors import ModelInUseError, ModelNotFoundError, describe
 from tico_llm.core.fsguard import PathNotAllowedError, resolve_ingest_path
 from tico_llm.core.hardware import HardwareProfile, detect_hardware
@@ -46,12 +54,48 @@ from tico_llm.core.local_runtime import (
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk, augment_messages_with_rag
 from tico_llm.core.router import HybridRouter
 from tico_llm.core.storage import PocketStorage
+from tico_llm.tools.devdocs import (
+    MAX_DB_BYTES,
+    fetch_docs_index,
+    installed_docsets,
+    remove_docset,
+)
+from tico_llm.tools.loop import ToolLoop
+from tico_llm.tools.native import build_native_provider
+from tico_llm.tools.policy import AuditLogger, ToolPolicy, parse_fs_roots
+from tico_llm.tools.registry import ToolRegistry, build_registry
 
 #: Value of ``/health``'s ``service`` field, used by clients to confirm identity.
 SERVICE_NAME = "tico"
 
+#: Contract version of the HTTP API, bumped whenever a client-visible endpoint
+#: or config field is added or changed.
+#:
+#: The release version cannot carry this: two builds of ``0.4.0`` -- one
+#: installed, one from a source tree -- can disagree about whole endpoints, and
+#: a client comparing version strings sees a match and attaches to the stale
+#: one. A daemon that predates this field reports no ``api_version`` at all, so
+#: clients read its absence as 0 and treat it as stale.
+#:
+#: 1: first version to declare itself (``/health`` gains api_version and pid,
+#:    ``POST /api/shutdown``, unknown config keys rejected).
+API_VERSION = 1
+
 #: Endpoints reachable without a token so clients can probe a running daemon.
 PUBLIC_PATHS = frozenset({"/health"})
+
+#: Browser origins allowed to call the daemon: the Vite dev servers and the
+#: Tauri webview. Shared by the CORS layer and the shutdown guard, which must
+#: agree on what counts as "our own front end".
+ALLOWED_ORIGINS = (
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+)
 
 
 class ChatCompletionRequest(BaseModel):
@@ -68,6 +112,20 @@ class ChatCompletionRequest(BaseModel):
     use_rag: bool = False
     rag_top_k: int = Field(default=4, ge=1, le=20)
     conversation_id: str | None = None
+    # When true (and tools are enabled in config), Tico runs the agentic tool
+    # loop server-side instead of a single completion.
+    use_tools: bool = False
+    # When true (streaming only), a write/exec tool emits an approval event and
+    # waits for the client to allow or deny it, instead of denying headlessly.
+    interactive: bool = False
+    # Locale tag of the calling UI ('pt-BR', 'en'). Declaring it is far more
+    # reliable than hoping the model infers the answer's language from a context
+    # full of English tool output.
+    language: str | None = None
+
+
+class ToolApprovalRequest(BaseModel):
+    approved: bool
 
 
 class LocalStartRequest(BaseModel):
@@ -76,6 +134,13 @@ class LocalStartRequest(BaseModel):
 
 
 class ConfigUpdateRequest(BaseModel):
+    # Pydantic ignores unknown fields by default, and that default is what
+    # made the stale-daemon bug invisible: a newer client sent `tools_enabled`
+    # to an older daemon, the field was dropped without a word, and the reply
+    # was a cheerful 200 carrying a config that never changed. Forbidding
+    # extras turns any future mismatch into a 422 the user can see.
+    model_config = ConfigDict(extra="forbid")
+
     routing_mode: RoutingMode | None = None
     default_local_model: str | None = None
     prefer_coding: bool | None = None
@@ -86,6 +151,15 @@ class ConfigUpdateRequest(BaseModel):
     groq_model: str | None = None
     gemini_model: str | None = None
     openrouter_model: str | None = None
+    # Tool use
+    tools_enabled: bool | None = None
+    mcp_servers: list[MCPServerConfig] | None = None
+    tool_overrides: dict[str, ToolPermission] | None = None
+    # A list is accepted as well as the stored string: `os.pathsep` differs by
+    # platform, so a UI that had to join the roots itself would need to know
+    # which OS the daemon runs on. It sends paths; the daemon joins them.
+    tool_fs_roots: str | list[str] | None = None
+    tool_max_iterations: int | None = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -112,6 +186,10 @@ class SearchRagRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
 
 
+class IndexDocsetRequest(BaseModel):
+    slug: str
+
+
 def _http_error(status_code: int, exc: Exception) -> HTTPException:
     """Raise with the error's stable ``code``, not only its English prose.
 
@@ -134,6 +212,251 @@ class DaemonContext:
     router: HybridRouter
     storage: PocketStorage
     rag: LocalRAGEngine
+    #: Lazily built on first tool-enabled request; holds live MCP subprocesses.
+    tool_registry: ToolRegistry | None = None
+    #: Open interactive tool approvals, keyed by id, awaited by the loop and
+    #: resolved by POST /v1/tool_approvals/{id}.
+    pending_approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
+    #: Runs at most one DevDocs indexing job; its progress is polled.
+    docset_indexer: DocsetIndexer = field(default_factory=DocsetIndexer)
+
+
+async def _ensure_tool_registry(ctx: DaemonContext) -> ToolRegistry:
+    """Build (once) and return the registry of native + configured MCP tools."""
+    if ctx.tool_registry is None:
+        native = build_native_provider(ctx.rag, parse_fs_roots(ctx.settings.tool_fs_roots))
+        registry = build_registry(ctx.settings, extra_providers=[native])
+        await registry.load()
+        ctx.tool_registry = registry
+    return ctx.tool_registry
+
+
+def _tool_model_fn(
+    ctx: DaemonContext, payload: dict[str, Any], mode: RoutingMode
+) -> Any:
+    """Adapt the router to the loop's ``ModelFn`` interface."""
+    base_payload = {
+        k: v for k, v in payload.items() if k not in {"messages", "tools", "tool_choice"}
+    }
+
+    async def model_fn(
+        msgs: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        p = dict(base_payload)
+        p["messages"] = msgs
+        if tools:
+            p["tools"] = tools
+        completion = await ctx.router.complete(p, mode=mode)
+        return completion.response
+
+    return model_fn
+
+
+def _build_tool_loop(
+    ctx: DaemonContext, registry: ToolRegistry, language: str | None = None
+) -> ToolLoop:
+    """Build the headless server-side loop (no approval callback)."""
+    return ToolLoop(
+        registry,
+        ToolPolicy.from_settings(ctx.settings),
+        audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
+        approval=None,
+        max_iterations=ctx.settings.tool_max_iterations,
+        language=language,
+    )
+
+
+def _tool_headers(meta: dict[str, Any], mode: RoutingMode) -> dict[str, str]:
+    return {
+        "X-Tico-Provider": str(meta.get("provider", "")),
+        "X-Tico-Model": str(meta.get("model", "")),
+        "X-Tico-Mode": str(meta.get("mode", mode)),
+        "X-Tico-Fallback": "true" if meta.get("fallback_used") else "false",
+        "X-Tico-Tools": "true",
+    }
+
+
+async def _run_tool_loop(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+    language: str | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Run the loop to completion and return (body, response headers)."""
+    loop = _build_tool_loop(ctx, registry, language)
+    result = await loop.run(messages, _tool_model_fn(ctx, payload, mode))
+
+    body = dict(result.response)
+    body["tico_tool_steps"] = [s.model_dump() for s in result.steps]
+    return body, _tool_headers(body.get("tico") or {}, mode)
+
+
+def _stream_tool_loop(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+    rag_sources: list[dict[str, Any]],
+    conversation_id: str | None,
+    language: str | None = None,
+) -> StreamingResponse:
+    """Stream the loop as SSE: one ``tico_tool_step`` event per call, then the answer."""
+    loop = _build_tool_loop(ctx, registry, language)
+    model_fn = _tool_model_fn(ctx, payload, mode)
+
+    async def _gen() -> AsyncIterator[str]:
+        try:
+            async for event in loop.run_events(messages, model_fn):
+                if event["type"] == "step":
+                    payload_out = {"tico_tool_step": event["step"].model_dump()}
+                    yield f"data: {json.dumps(payload_out, ensure_ascii=False)}\n\n"
+                    continue
+                response = event["response"]
+                content = _extract_assistant_text(response)
+                meta = response.get("tico") or {}
+                chunk = _final_chunk(response, content, rag_sources)
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                if conversation_id and content:
+                    ctx.storage.add_message(
+                        conversation_id,
+                        "assistant",
+                        content,
+                        provider=meta.get("provider"),
+                        model=meta.get("model"),
+                    )
+        except Exception as exc:
+            err = {"error": {"message": describe(exc), "type": "tool_loop"}}
+            yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        _gen(), media_type="text/event-stream", headers={"X-Tico-Tools": "true"}
+    )
+
+
+def _final_chunk(
+    response: dict[str, Any], content: str, rag_sources: list[dict[str, Any]]
+) -> dict[str, Any]:
+    meta = response.get("tico") or {}
+    chunk: dict[str, Any] = {
+        "id": response.get("id", "chatcmpl-tico"),
+        "object": "chat.completion.chunk",
+        "model": response.get("model"),
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }
+        ],
+        "tico": meta,
+    }
+    if rag_sources:
+        chunk["rag_sources"] = rag_sources
+    return chunk
+
+
+def _stream_tool_loop_interactive(
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    payload: dict[str, Any],
+    messages: list[dict[str, Any]],
+    mode: RoutingMode,
+    rag_sources: list[dict[str, Any]],
+    conversation_id: str | None,
+    approval_timeout: float = 120.0,
+    language: str | None = None,
+) -> StreamingResponse:
+    """Stream the loop with interactive approval over the ``pending_approvals`` channel.
+
+    A write/exec verdict emits a ``tico_tool_approval`` event and blocks the loop
+    until POST /v1/tool_approvals/{id} resolves it (or the timeout denies it).
+    """
+    model_fn = _tool_model_fn(ctx, payload, mode)
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    async def approval(spec: Any, arguments: dict[str, Any], decision: Any) -> bool:
+        approval_id = uuid4().hex
+        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        ctx.pending_approvals[approval_id] = future
+        await queue.put(
+            (
+                "event",
+                {
+                    "tico_tool_approval": {
+                        "id": approval_id,
+                        "tool": spec.name,
+                        "access": decision.access,
+                        "reason": decision.reason,
+                        "arguments_keys": sorted(arguments.keys()),
+                    }
+                },
+            )
+        )
+        try:
+            return await asyncio.wait_for(future, timeout=approval_timeout)
+        except (TimeoutError, asyncio.CancelledError):
+            return False
+        finally:
+            ctx.pending_approvals.pop(approval_id, None)
+
+    loop = ToolLoop(
+        registry,
+        ToolPolicy.from_settings(ctx.settings),
+        audit=AuditLogger(ctx.settings.data_dir / "tool_audit.log"),
+        approval=approval,
+        max_iterations=ctx.settings.tool_max_iterations,
+        language=language,
+    )
+
+    async def _drive() -> None:
+        try:
+            async for event in loop.run_events(messages, model_fn):
+                if event["type"] == "step":
+                    await queue.put(("event", {"tico_tool_step": event["step"].model_dump()}))
+                else:
+                    await queue.put(("final", event["response"]))
+        except Exception as exc:  # noqa: BLE001 - surfaced to the client as an SSE error
+            await queue.put(("error", exc))
+        finally:
+            await queue.put(("done", None))
+
+    async def _gen() -> AsyncIterator[str]:
+        task = asyncio.create_task(_drive())
+        try:
+            while True:
+                kind, data = await queue.get()
+                if kind == "event":
+                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+                elif kind == "final":
+                    content = _extract_assistant_text(data)
+                    chunk = _final_chunk(data, content, rag_sources)
+                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                    if conversation_id and content:
+                        meta = data.get("tico") or {}
+                        ctx.storage.add_message(
+                            conversation_id, "assistant", content,
+                            provider=meta.get("provider"), model=meta.get("model"),
+                        )
+                elif kind == "error":
+                    err = {"error": {"message": describe(data), "type": "tool_loop"}}
+                    yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+                elif kind == "done":
+                    break
+        finally:
+            task.cancel()
+            # A disconnect must not leave a tool waiting: deny anything pending.
+            for fut in list(ctx.pending_approvals.values()):
+                if not fut.done():
+                    fut.set_result(False)
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        _gen(), media_type="text/event-stream", headers={"X-Tico-Tools": "true"}
+    )
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -185,10 +508,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # Written only once the server is actually up, so the record never
+        # advertises a daemon that failed to bind the port.
+        write_record(ctx.settings, ctx.settings.port, API_VERSION)
         try:
             yield
         finally:
+            if ctx.tool_registry is not None:
+                await ctx.tool_registry.aclose()
             await ctx.local_runtime.stop()
+            clear_record(ctx.settings)
 
     app = FastAPI(
         title="Tico Local Daemon",
@@ -199,15 +528,7 @@ def create_app(
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:1420",
-            "http://127.0.0.1:1420",
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
+        allow_origins=list(ALLOWED_ORIGINS),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -265,10 +586,56 @@ def create_app(
             "service": SERVICE_NAME,
             "status": "ok",
             "version": __version__,
+            # What a client must read to decide whether this daemon speaks its
+            # API. `version` is the human-facing release string and says
+            # nothing useful here -- see API_VERSION.
+            "api_version": API_VERSION,
+            # Lets a client that must take this port terminate the holder when
+            # the graceful shutdown endpoint cannot be reached.
+            "pid": os.getpid(),
             "routing_mode": ctx.settings.routing_mode,
             "local_state": ctx.local_runtime.status().state,
             "auth_required": auth_required,
         }
+
+    @app.post("/api/shutdown")
+    async def shutdown(request: Request) -> dict[str, Any]:
+        """Stop this daemon so a newer build can take the port.
+
+        Three independent guards, because this endpoint ends the process:
+
+        * the caller must be on loopback -- a daemon exposed to a network must
+          never be stoppable from it;
+        * a browser `Origin` must be one of ours. CORS alone is not enough: a
+          JSON POST is preflighted and would be blocked, but a *simple* POST
+          (``text/plain``) skips preflight entirely and reaches this handler,
+          so any page the user visits could otherwise kill their daemon;
+        * the bearer token, enforced for every non-public path by `_guard`.
+        """
+        client = request.client.host if request.client else ""
+        if not is_loopback_host(client):
+            raise HTTPException(
+                status_code=403,
+                detail="Shutdown is only available from this machine.",
+            )
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in ALLOWED_ORIGINS:
+            raise HTTPException(
+                status_code=403,
+                detail="Shutdown is not available to this origin.",
+            )
+        request_shutdown = getattr(app.state, "request_shutdown", None)
+        if request_shutdown is None:
+            # Started by something that did not hand us a way to stop (an
+            # embedded test client, say). Saying so is better than pretending.
+            raise HTTPException(
+                status_code=501,
+                detail="This daemon was not started with a shutdown hook.",
+            )
+        request_shutdown()
+        # The body goes out before the loop winds down, so the caller learns
+        # the request was accepted instead of seeing the connection drop.
+        return {"status": "stopping", "pid": os.getpid()}
 
     @app.get("/api/status")
     async def api_status() -> dict[str, Any]:
@@ -348,20 +715,68 @@ def create_app(
         effective_mode: RoutingMode = req.mode or x_tico_mode or ctx.settings.routing_mode
         user_text = _last_user_text(req.messages)
 
+        # Decided before retrieval, because it changes what the RAG preamble
+        # tells the model to do when the excerpts miss: give up, or go looking
+        # with the tools.
+        tools_active = bool(req.use_tools and ctx.settings.tools_enabled)
+
         rag_chunks: list[RetrievedChunk] = []
         messages = list(req.messages)
         if req.use_rag and user_text:
             rag_chunks = await ctx.rag.retrieve(user_text, top_k=req.rag_top_k)
-            messages = augment_messages_with_rag(messages, rag_chunks)
+            messages = augment_messages_with_rag(
+                messages, rag_chunks, tools_available=tools_active
+            )
 
         if req.conversation_id and user_text:
             ctx.storage.add_message(req.conversation_id, "user", user_text)
 
         payload = req.model_dump(
-            exclude={"mode", "use_rag", "rag_top_k", "conversation_id"},
+            exclude={
+                "mode", "use_rag", "rag_top_k", "conversation_id", "use_tools",
+                "interactive", "language",
+            },
             exclude_none=True,
         )
         payload["messages"] = messages
+
+        # Server-side tool loop (native + MCP tools). Supports both a single
+        # JSON body and an SSE stream that emits one event per tool step.
+        if tools_active:
+            registry = await _ensure_tool_registry(ctx)
+            if registry.specs():
+                rag_sources = [c.model_dump() for c in rag_chunks]
+                if req.stream and req.interactive:
+                    return _stream_tool_loop_interactive(
+                        ctx, registry, payload, messages, effective_mode,
+                        rag_sources, req.conversation_id, language=req.language,
+                    )
+                if req.stream:
+                    return _stream_tool_loop(
+                        ctx, registry, payload, messages, effective_mode,
+                        rag_sources, req.conversation_id, language=req.language,
+                    )
+                try:
+                    body, headers = await _run_tool_loop(
+                        ctx, registry, payload, messages, effective_mode,
+                        language=req.language,
+                    )
+                except Exception as exc:
+                    raise _http_error(503, exc) from exc
+                if rag_chunks:
+                    body["rag_sources"] = rag_sources
+                if req.conversation_id:
+                    assistant_text = _extract_assistant_text(body)
+                    if assistant_text:
+                        meta = body.get("tico") or {}
+                        ctx.storage.add_message(
+                            req.conversation_id,
+                            "assistant",
+                            assistant_text,
+                            provider=meta.get("provider"),
+                            model=meta.get("model"),
+                        )
+                return JSONResponse(content=body, headers=headers)
 
         if req.stream:
             try:
@@ -445,6 +860,19 @@ def create_app(
 
         return JSONResponse(content=body, headers=result.meta.to_headers())
 
+    @app.post("/v1/tool_approvals/{approval_id}")
+    async def resolve_tool_approval(
+        approval_id: str, req: ToolApprovalRequest
+    ) -> dict[str, Any]:
+        """Resolve a pending interactive tool approval (allow or deny)."""
+        future = ctx.pending_approvals.get(approval_id)
+        if future is None or future.done():
+            raise HTTPException(
+                status_code=404, detail="Unknown or already-resolved approval."
+            )
+        future.set_result(req.approved)
+        return {"approval_id": approval_id, "approved": req.approved}
+
     # --- Local Runtime Control ---
 
     @app.post("/api/local/start")
@@ -492,6 +920,8 @@ def create_app(
     @app.patch("/api/config")
     async def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
         updates = req.model_dump(exclude_none=True)
+        if isinstance(updates.get("tool_fs_roots"), list):
+            updates["tool_fs_roots"] = join_fs_roots(updates["tool_fs_roots"])
         # Allow clearing API keys by sending empty string
         for key in ("groq_api_key", "gemini_api_key", "openrouter_api_key"):
             if key in updates and updates[key] == "":
@@ -499,7 +929,52 @@ def create_app(
         ctx.settings = save_persisted_config(ctx.settings, updates)
         ctx.local_runtime.settings = ctx.settings
         ctx.router.reload_settings(ctx.settings)
+        # Tool config may have changed (servers, policy): drop the cached
+        # registry so the next tool request rebuilds it from fresh settings.
+        if ctx.tool_registry is not None:
+            await ctx.tool_registry.aclose()
+            ctx.tool_registry = None
         return ctx.settings.to_public_dict()
+
+    @app.get("/api/tools")
+    async def list_tools() -> dict[str, Any]:
+        """Tools the model can use right now, for the settings screen.
+
+        Empty while tools are off, so opening settings never starts MCP
+        subprocesses for a feature the user has not enabled.
+        """
+        if not ctx.settings.tools_enabled:
+            return {"enabled": False, "tools": [], "errors": {}, "overrides": {}}
+        registry = await _ensure_tool_registry(ctx)
+        policy = ToolPolicy.from_settings(ctx.settings)
+        tools = []
+        for s in registry.specs():
+            access, permission, overridden = policy.base_permission(s)
+            tools.append(
+                {
+                    "name": s.name,
+                    "raw_name": s.raw_name,
+                    "provider": s.provider,
+                    "description": s.description,
+                    "access": access,
+                    "permission": permission,
+                    "overridden": overridden,
+                }
+            )
+        # A loaded model whose chat template declares no tools drops the tool
+        # list silently and answers from memory, so the screen must be able to
+        # say so rather than show a healthy list that does nothing.
+        local_status = ctx.local_runtime.status()
+        return {
+            "enabled": True,
+            "tools": tools,
+            "model_supports_tools": (
+                local_status.supports_tools if local_status.state == "ready" else None
+            ),
+            "model_id": local_status.model_id,
+            "errors": dict(registry.errors),
+            "overrides": dict(ctx.settings.tool_overrides),
+        }
 
     # --- Conversations ---
 
@@ -575,5 +1050,78 @@ def create_app(
     async def search_rag(req: SearchRagRequest) -> list[dict[str, Any]]:
         hits = await ctx.rag.retrieve(req.query, top_k=req.top_k)
         return [h.model_dump() for h in hits]
+
+    # --- DevDocs documentation sets ---
+    #
+    # The only part of Tico that requires the internet. Everything else runs
+    # from disk, so these endpoints state the dependency rather than hiding it:
+    # a failed catalogue fetch answers 503 with the code "devdocs_offline",
+    # which the client turns into "you are offline" instead of a stack trace.
+
+    @app.get("/api/devdocs/catalog")
+    async def devdocs_catalog() -> dict[str, Any]:
+        try:
+            entries = await asyncio.to_thread(fetch_docs_index)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "devdocs_offline", "message": describe(exc)},
+            ) from exc
+        installed = installed_docsets(ctx.storage)
+        return {
+            "items": [
+                {
+                    "slug": e.slug,
+                    "name": e.name,
+                    "version": e.version,
+                    "release": e.release,
+                    "db_size": e.db_size,
+                    "attribution": e.attribution,
+                    "installed": e.slug in installed,
+                    "too_large": e.db_size > MAX_DB_BYTES,
+                }
+                for e in entries
+            ],
+            "max_db_bytes": MAX_DB_BYTES,
+        }
+
+    @app.get("/api/devdocs/installed")
+    async def devdocs_installed() -> list[dict[str, Any]]:
+        return [
+            {"slug": slug, "documents": docs, "chunks": chunks}
+            for slug, (docs, chunks) in sorted(installed_docsets(ctx.storage).items())
+        ]
+
+    @app.get("/api/devdocs/job")
+    async def devdocs_job() -> dict[str, Any]:
+        job = ctx.docset_indexer.job
+        return {"job": job.as_dict() if job else None, "busy": ctx.docset_indexer.busy}
+
+    @app.post("/api/devdocs/index")
+    async def devdocs_index(req: IndexDocsetRequest) -> dict[str, Any]:
+        slug = req.slug.strip()
+        if not slug:
+            raise HTTPException(
+                status_code=400, detail={"code": "devdocs_slug", "message": "slug is required"}
+            )
+        try:
+            job = ctx.docset_indexer.start(ctx.rag, slug, slug)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "devdocs_busy", "message": describe(exc)},
+            ) from exc
+        return job.as_dict()
+
+    @app.post("/api/devdocs/cancel")
+    async def devdocs_cancel() -> dict[str, Any]:
+        return {"cancelled": ctx.docset_indexer.cancel()}
+
+    @app.delete("/api/devdocs/{slug}")
+    async def devdocs_remove(slug: str) -> dict[str, Any]:
+        removed = remove_docset(ctx.storage, slug)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail="Docset not indexed")
+        return {"slug": slug, "removed": removed}
 
     return app

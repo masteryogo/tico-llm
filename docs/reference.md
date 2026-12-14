@@ -68,6 +68,12 @@ listening on the port and check whether `auth_required` is `true`.
 | `POST` | `/api/rag/ingest/path` | Ingest a file or directory (`{"path", "recursive": true}`); confined to `TICO_RAG_ROOTS` when exposed |
 | `DELETE` | `/api/rag/documents/{id}` | Delete an indexed document |
 | `POST` | `/api/rag/search` | Query the local RAG index (`{"query", "top_k": 5}`) |
+| `GET` | `/api/devdocs/catalog` | Every docset DevDocs publishes, each flagged `installed` and `too_large`. **Needs the internet**: answers `503` `devdocs_offline` otherwise |
+| `GET` | `/api/devdocs/installed` | Docsets indexed locally, with their document and chunk counts |
+| `POST` | `/api/devdocs/index` | Start indexing a docset (`{"slug"}`); returns the job. `409` `devdocs_busy` while another runs |
+| `GET` | `/api/devdocs/job` | Progress of the single indexing job (`phase`, bytes, entries) |
+| `POST` | `/api/devdocs/cancel` | Stop the running job; what was already indexed stays |
+| `DELETE` | `/api/devdocs/{slug}` | Remove an indexed docset and everything it put in the index |
 
 ### Chat completions (`/v1/chat/completions`)
 
@@ -82,6 +88,9 @@ and optional Tico extensions:
 | `use_rag` | `bool` | `false` | Retrieve relevant chunks from the local RAG index before generating |
 | `rag_top_k` | `int` (`1..20`) | `4` | Number of RAG chunks to inject when `use_rag` is `true` |
 | `conversation_id` | `string \| null` | `null` | Persist user and assistant turns to the given conversation in SQLite |
+| `use_tools` | `bool` | `false` | Run the server-side agentic tool loop (requires `tools_enabled` in config) |
+| `interactive` | `bool` | `false` | Streaming only: emit an approval event for `ask` verdicts instead of denying headlessly |
+| `language` | `str` | `null` | Locale tag of the calling UI (`pt-BR`, `en`). Declares the answer's language instead of leaving the model to infer it |
 
 Example with `curl`:
 
@@ -114,6 +123,61 @@ In addition, Tico attaches a `tico` object (containing `provider`, `model`,
 matched documents — to the JSON response body (or to the first SSE `data:`
 chunk when `stream: true`).
 
+### Tool use (MCP host)
+
+With `tools_enabled` set in config, a request with `use_tools: true` runs the
+agentic loop server-side: Tico advertises the available tools to the model,
+executes each call it requests under the permission policy, and loops until the
+model answers (or `tool_max_iterations` is reached, after which it forces a
+text-only answer). The MCP SDK is needed: `pip install 'tico-llm[tools]'`.
+
+Tools come from two sources:
+
+- **Native** (`tico` provider): `rag_search` (your ingested documents) and
+  `search_docs` (offline DevDocs, indexed via `tico tools index-docs`). When
+  `tool_fs_roots` is set, three more appear — `read_file`, `list_directory` and
+  `find_file` (locate a file by name, so the model never has to spell out a long
+  path) — each confined to those roots. With no roots they are absent: no
+  filesystem access at all, the safe default. These need no Node or external server.
+- **MCP servers** you list in `mcp_servers`; each is launched over stdio and its
+  tools are namespaced `<server>-<tool>`.
+
+**Permission policy.** Every call is classified `read` / `write` / `exec` by its
+name and resolved to `allow` / `ask` / `deny`:
+
+- `read` → `allow`; `write` and `exec` → `ask`.
+- `ask` becomes an interactive prompt when `interactive: true` on a stream;
+  otherwise (headless) it is denied unless the tool is set to `allow` in
+  `tool_overrides`.
+- When `tool_fs_roots` is set, any path argument outside those roots is denied,
+  reads included.
+- Decisions are appended to `tool_audit.log` in the data directory.
+
+**Streaming events.** With `stream: true`, the SSE body carries one event per
+tool call before the final answer:
+
+```
+data: {"tico_tool_step": {"tool": "fs-read_file", "access": "read", "permission": "allow", "executed": true, ...}}
+data: {"tico_tool_approval": {"id": "ab12…", "tool": "fs-write_file", "access": "write", "reason": "...", "arguments_keys": ["path"]}}
+data: {"choices": [{"delta": {"content": "..."}}], "tico": {...}}
+data: [DONE]
+```
+
+A non-streaming request instead returns the final body with a `tico_tool_steps`
+array. The `X-Tico-Tools: true` header marks a tool-loop response.
+
+**Approving a tool (interactive).** When a `tico_tool_approval` event arrives,
+allow or deny it:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/tool_approvals/ab12... \
+  -H "Content-Type: application/json" \
+  -d '{"approved": true}'
+```
+
+The loop resumes with the decision. A client disconnect or a 120-second timeout
+denies the pending call.
+
 ### Error responses
 
 Domain errors raised by `tico_llm.core` return a structured FastAPI `detail`
@@ -131,6 +195,9 @@ payload so clients can localize or handle failures by stable code:
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
 | `tico_error` | `400` / `403` / `503` | Generic core error or fallback code (including `403` when `POST /api/rag/ingest/path` targets a path outside `TICO_RAG_ROOTS` on an exposed daemon) |
+| `devdocs_offline` | `503` | The DevDocs catalogue could not be reached. The only feature in Tico that needs the internet |
+| `devdocs_busy` | `409` | Another docset is already being indexed; one job runs at a time |
+| `devdocs_slug` | `400` | The request carried an empty docset slug |
 | `runtime_not_ready` | `400` / `503` | Local `llama-server` is not running or still loading |
 | `binary_not_found` | `400` / `503` | No `llama-server` binary installed for this platform |
 | `model_not_found` | `400` / `503` | Requested model ID does not exist in the catalog |
@@ -168,6 +235,8 @@ the daemon automatically if needed).
 | `tico rag add <PATH>` | `--recursive/--no-recursive` | Index a file or directory into SQLite FTS5 |
 | `tico rag list` | `--json` | List indexed documents |
 | `tico rag search <QUERY>` | `-k/--top-k`, `--json` | Test BM25/hybrid search over indexed documents |
+| `tico tools list` | `--json` | List the tools the model can call and their read/write/exec class |
+| `tico tools index-docs <DB.JSON>` | `--slug` | Index a DevDocs `db.json` into the offline docs search |
 | `tico service install` | `--linger` (Linux) | Register per-user daemon autostart |
 | `tico service status` | — | Check whether autostart is registered and the daemon responds |
 | `tico service uninstall` | — | Remove per-user autostart entry |
@@ -213,3 +282,8 @@ a `TICO_`-prefixed variable (for example, `TICO_PORT=8080`).
 | `groq_model` | `"llama-3.3-70b-versatile"` | Default Groq model |
 | `gemini_model` | `"gemini-2.5-flash"` | Default Gemini model |
 | `openrouter_model` | `"meta-llama/llama-3.3-70b-instruct:free"` | Default OpenRouter model |
+| `tools_enabled` | `false` | Master switch for tool use (MCP host). Off = pure router |
+| `mcp_servers` | `[]` | MCP servers to launch: `{name, command, args, env, cwd, enabled}` each |
+| `tool_overrides` | `{}` | Per-tool or glob → `"allow"`/`"ask"`/`"deny"`; where pre-authorisation lives |
+| `tool_fs_roots` | `null` | OS path-separated roots confining every file tool (reads included) |
+| `tool_max_iterations` | `6` | Max model↔tool round-trips before a text-only answer is forced |

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import tarfile
@@ -106,6 +107,11 @@ class RuntimeStatus(BaseModel):
     recent_logs: list[str] = Field(default_factory=list)
     #: Present only while the daemon is fetching weights for this runtime.
     download: DownloadProgress | None = None
+    #: Whether the loaded model's chat template declares tools. A model without
+    #: one (gemma3-4b, for instance) accepts a request carrying `tools`, ignores
+    #: the field and answers from memory -- confidently, and wrongly. Silent
+    #: invention is worse than a refusal, so clients are told up front.
+    supports_tools: bool | None = None
 
 
 def _exe_name(base: str) -> str:
@@ -589,6 +595,48 @@ def _supports_flash_attn_value(binary_path: Path) -> bool:
         return True
 
 
+def _refuse_if_port_taken(host: str, port: int) -> None:
+    """Fail loudly when something else already holds the chat port.
+
+    Binding is the only honest test: a free port accepts the bind and is
+    released immediately, while a taken one raises before any process is
+    spawned, so no half-started server is left behind.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind((host, port))
+    except OSError as exc:
+        raise RuntimeNotReadyError(
+            f"Port {port} is already in use, so the model cannot start.",
+            hint=(
+                "Another llama-server (or another Tico daemon) is holding it. "
+                "Stop it and try again."
+            ),
+        ) from exc
+    finally:
+        probe.close()
+
+
+def _supports_jinja(binary_path: Path) -> bool:
+    """Detect whether llama-server can apply the model's own chat template.
+
+    Without ``--jinja`` the server ignores the request's ``tools`` field
+    entirely: the model is never shown a tool, improvises a format of its own
+    and no ``tool_calls`` ever come back. Older builds lack the flag, and
+    passing it there is fatal at startup, so it is probed rather than assumed.
+    """
+    try:
+        out = subprocess.check_output(
+            [str(binary_path), "--help"],
+            text=True,
+            timeout=5,
+            stderr=subprocess.STDOUT,
+        )
+        return "--jinja" in out
+    except Exception:
+        return False
+
+
 def build_llama_server_cmd(
     binary_path: Path,
     model_path: Path,
@@ -597,6 +645,7 @@ def build_llama_server_cmd(
     port: int,
     embedding_mode: bool = False,
     flash_attn_takes_value: bool | None = None,
+    jinja_supported: bool | None = None,
 ) -> list[str]:
     """Construct swap-safe llama-server CLI arguments from a ModelRuntimePlan."""
     cmd = [
@@ -623,6 +672,14 @@ def build_llama_server_cmd(
     if embedding_mode:
         cmd.extend(["--embedding", "--pooling", "mean"])
     else:
+        # Native tool calling lives or dies here: the model's own template is
+        # what defines the call syntax and lets the server parse it back into
+        # `tool_calls`. An embedding server never chats, so it is skipped.
+        supports_jinja = (
+            _supports_jinja(binary_path) if jinja_supported is None else jinja_supported
+        )
+        if supports_jinja:
+            cmd.append("--jinja")
         cmd.extend(
             [
                 "--cache-type-k",
@@ -659,6 +716,7 @@ class LocalLlamaRuntime:
         self._binary_path: Path | None = None
         self._started_at: float | None = None
         self._error: str | None = None
+        self._supports_tools: bool | None = None
         #: Set only while this runtime is fetching weights; see DownloadProgress.
         self._download: DownloadProgress | None = None
         self._lock = asyncio.Lock()
@@ -724,6 +782,7 @@ class LocalLlamaRuntime:
             plan=self._plan,
             error=self._error,
             recent_logs=list(self._logs),
+            supports_tools=self._supports_tools,
         )
 
     async def _drain_logs(self, stream: asyncio.StreamReader | None) -> None:
@@ -741,6 +800,23 @@ class LocalLlamaRuntime:
             return
         except Exception:
             return
+
+    async def _probe_tool_support(self) -> bool | None:
+        """Ask llama-server whether this model's chat template declares tools.
+
+        ``/props`` carries the template the server will apply. A template with
+        no ``tools`` section means the request's tool list is dropped before the
+        model ever sees it. ``None`` means the question could not be answered,
+        which must not be shown as a warning.
+        """
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
+                resp = await client.get(f"{self.base_url}/props")
+                resp.raise_for_status()
+                template = resp.json().get("chat_template") or ""
+        except Exception:
+            return None
+        return "tools" in template and "tool_call" in template
 
     async def _wait_healthy(self, url: str, timeout_s: float = 90.0) -> None:
         deadline = time.monotonic() + timeout_s
@@ -834,6 +910,11 @@ class LocalLlamaRuntime:
                         )
 
                 self._binary_path = binary
+                # A foreign listener on the chat port is the worst failure this
+                # class has: the new server cannot bind, dies quietly, and every
+                # request is answered by whatever was already there -- under the
+                # name of the model the user just picked.
+                _refuse_if_port_taken(self.settings.llama_host, self.settings.llama_port)
                 cmd = build_llama_server_cmd(
                     binary_path=binary,
                     model_path=model_path,
@@ -854,6 +935,7 @@ class LocalLlamaRuntime:
                 self._log_task = asyncio.create_task(self._drain_logs(self._proc.stdout))
                 await self._wait_healthy(self.base_url, timeout_s=120.0)
                 self._started_at = time.monotonic()
+                self._supports_tools = await self._probe_tool_support()
                 self._state = "ready"
                 return self.status()
             except Exception as exc:
@@ -872,6 +954,7 @@ class LocalLlamaRuntime:
                     self._proc.kill()
                     await self._proc.wait()
             self._proc = None
+        self._supports_tools = None
         _clear_pid(self.settings, "chat")
 
         if self._log_task is not None:

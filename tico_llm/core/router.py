@@ -204,7 +204,11 @@ class HybridRouter:
                     latency_ms = round((time.perf_counter() - started) * 1000, 1)
                     meta = RouteMeta(
                         provider="local",
-                        model=local_model,
+                        # What answered, not what was asked for. llama-server
+                        # reports its own --alias, so a stale server left over
+                        # from an earlier model is named here instead of being
+                        # papered over with the id the caller requested.
+                        model=raw_resp.get("model") or local_model,
                         mode=active_mode,
                         fallback_used=idx > 0 or bool(attempts),
                         attempts=attempts,

@@ -21,3 +21,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Native folder picker, behind the `pick_folder` command. Default features are
+# off because they pull GTK and the XDG portal in on every platform; Windows
+# and macOS use the system dialog and need neither.
+rfd = { version = "0.18.0", default-features = false }
+
+# Linux does need a backend, and GTK3 is already linked there by webkit2gtk,
+# so asking for it adds no system dependency this app did not already have.
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.18.0", default-features = false, features = ["gtk3"] }

@@ -307,6 +307,68 @@ textarea {
   font-size: 13px;
 }
 
+/* A label that carries its own mark, for a row whose subject is a thing -
+   the document library - rather than a property of the app. */
+.settings-row-label-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-row-label-icon svg {
+  color: var(--muted);
+}
+
+/* The three routing modes, laid out rather than hidden behind a menu.
+
+   This replaces a badge that opened a pop-up in the top bar. In a dialog the
+   pop-up was the wrong shape twice over: `.dialog-body` scrolls, so an
+   absolutely positioned menu is clipped by it, and the width a menu saves is
+   width this panel was not short of. */
+.settings-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+
+.settings-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ease),
+    color var(--ease);
+}
+
+.settings-segment:hover {
+  color: var(--ink);
+}
+
+/* The chosen mode is marked by fill AND by weight: fill alone puts the one
+   piece of state this control carries behind colour perception. */
+.settings-segment-on {
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-segment:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* The control states the value it currently holds, not the one a click would
    switch to: a button reading "Claro" beside "Tema" while the screen is dark
    asks the user to work out which of the two it means. The aria-label carries
@@ -461,6 +523,115 @@ textarea {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* --- Allowed filesystem roots ------------------------------------------ */
+
+.fs-roots-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fs-roots-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fs-roots-item:last-child {
+  border-bottom: 0;
+}
+
+.fs-roots-path {
+  /* A path is long and its tail -- the folder itself -- carries the meaning,
+     so it stays on one line and truncates at the start. */
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.fs-roots-remove {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.fs-roots-remove:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.fs-roots-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.fs-roots-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.fs-roots-input:focus-visible {
+  outline: none;
+  border-color: var(--hairline-strong);
+}
+
+.fs-roots-browse {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fs-roots-browse:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.fs-roots-submit {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fs-roots-submit:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.fs-roots-submit:not(:disabled):hover {
+  border-color: var(--hairline-strong);
 }
 
 .rail-top {
@@ -1032,98 +1203,20 @@ textarea {
   box-shadow: var(--shadow-canvas);
 }
 
-/* Top instrument bar */
+/* Top instrument bar.
+
+   One group now, not two: routing, memory and retrieval moved to Settings,
+   so there is nothing to push to the far edge and nothing left to wrap. */
 .instrument-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
+  gap: 16px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--hairline);
   background: var(--canvas-bg);
   flex-shrink: 0;
 }
 
-/* The routing badge: a statement of where answers come from, that opens
-   the three choices. It replaced three permanent pills, which spent the
-   width of the bar on a setting most users choose once. */
-.route-badge-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.route-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--ease),
-    color var(--ease);
-}
-
-.route-badge:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-/* Fully local is the mode the product is built to defend, so it is the only
-   one the badge colours. Marking all three would make the colour mean
-   "a mode is set", which the badge already says by existing. */
-.route-badge-local {
-  border-color: var(--ok);
-  background: var(--ok-tint);
-  color: var(--ok);
-}
-
-.route-badge-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  min-width: 190px;
-  padding: 6px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-panel);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-canvas);
-}
-
-.route-badge-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.route-badge-row:hover {
-  background: var(--surface-hover);
-}
-
-.route-badge-row-active {
-  background: var(--accent-tint);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* Accessible document toggle switch */
 /* The model name, beside the wordmark, as the mockup places it.
 
    max-width plus ellipsis is deliberate: model ids run long
@@ -1265,8 +1358,7 @@ textarea {
   color: var(--err);
 }
 
-.instrument-left,
-.instrument-right {
+.instrument-left {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -1319,61 +1411,6 @@ textarea {
 .vram-chip-tight svg,
 .vram-chip-over svg {
   opacity: 1;
-}
-
-.doc-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px 5px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color var(--ease),
-    border-color var(--ease);
-}
-
-.doc-switch:hover {
-  background: var(--surface-hover);
-  border-color: var(--hairline-strong);
-}
-
-.doc-switch-icon {
-  display: inline-flex;
-  color: var(--muted);
-}
-
-.switch-track {
-  position: relative;
-  width: 30px;
-  height: 17px;
-  border-radius: var(--radius-pill);
-  background: var(--hairline-strong);
-  transition: background-color var(--ease);
-}
-
-.switch-track-on {
-  background: var(--accent-solid);
-}
-
-.switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: transform var(--ease);
-}
-
-.switch-track-on .switch-thumb {
-  transform: translateX(13px);
 }
 
 /* Scrollable stage */
@@ -2332,6 +2369,32 @@ textarea {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* A button that reads as a link, for navigation written into a sentence.
+ * It is a <button> and not an <a>: there is no URL behind it - it moves the
+ * app between screens - and an <a href="#"> would offer a real link's
+ * affordances (open in a new tab, copy address) that lead nowhere. The
+ * styling borrows the look; the element keeps the right semantics. */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--accent-hover);
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .field-group {

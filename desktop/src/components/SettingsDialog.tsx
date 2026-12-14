@@ -1,14 +1,37 @@
 import { useEffect, useState } from "react";
-import { KeyIcon, MoonIcon, SunIcon } from "../icons";
-import { api } from "../api";
-import type { DaemonStatus, ToolInfo, ToolsListing } from "../api";
+import {
+  AutoRouteIcon,
+  BookSearchIcon,
+  CloudIcon,
+  KeyIcon,
+  MoonIcon,
+  OfflineIcon,
+  SunIcon,
+} from "../icons";
+import { api, hasNativePicker, pickFolder } from "../api";
+import type {
+  DaemonStatus,
+  DocumentRecord,
+  RoutingMode,
+  ToolInfo,
+  ToolsListing,
+} from "../api";
 import type { Locale, UiCopy } from "../i18n";
 import { formatProviderName } from "../providerName";
 import { Dialog } from "./Dialog";
+import { VramChip } from "./VramChip";
 
 type ThemeMode = "light" | "dark";
 
 type KeyProvider = "groq" | "gemini" | "openrouter";
+
+const MODES: RoutingMode[] = ["local", "auto", "cloud_free"];
+
+function ModeIcon({ mode }: { mode: RoutingMode }) {
+  if (mode === "local") return <OfflineIcon />;
+  if (mode === "auto") return <AutoRouteIcon />;
+  return <CloudIcon />;
+}
 
 /**
  * Everything the user sets once and then forgets, in one dialog.
@@ -44,6 +67,25 @@ export type SettingsDialogProps = {
 
   toolsEnabled: boolean;
   onToggleTools: (next: boolean) => void;
+  fsRoots: string[];
+  onUpdateFsRoots: (next: string[]) => void;
+
+  //: Routing and retrieval used to sit in the top bar. They are settings in
+  //: the strict sense - chosen once, then forgotten - and keeping them above
+  //: every conversation charged permanent width for a rare decision.
+  mode: RoutingMode;
+  changeMode: (next: RoutingMode) => void;
+  useRag: boolean;
+  setUseRag: (next: (prev: boolean) => boolean) => void;
+  documents: DocumentRecord[];
+
+  localReady: boolean;
+  activeRssGb: number;
+  plannedRamGb: number;
+  safeCeiling: number;
+  //: False until the daemon's first answer arrives, which is not the same as
+  //: a daemon reporting zero.
+  hasReading: boolean;
 };
 
 export function SettingsDialog({
@@ -65,10 +107,30 @@ export function SettingsDialog({
   keysFeedback,
   toolsEnabled,
   onToggleTools,
+  fsRoots,
+  onUpdateFsRoots,
+  mode,
+  changeMode,
+  useRag,
+  setUseRag,
+  documents,
+  localReady,
+  activeRssGb,
+  plannedRamGb,
+  safeCeiling,
+  hasReading,
 }: SettingsDialogProps) {
   const [keyTarget, setKeyTarget] = useState<KeyProvider | null>(null);
+  const [rootDraft, setRootDraft] = useState("");
   const [toolsListing, setToolsListing] = useState<ToolsListing | null>(null);
   const [toolsFailed, setToolsFailed] = useState(false);
+
+  // Joined into a string because `fsRoots` is a fresh array on every render:
+  // as an effect dependency it would never compare equal and the fetch below
+  // would loop forever. A string compares by value, so the effect re-runs
+  // exactly when the roots really change -- which is what adds or removes the
+  // file and Git tools.
+  const rootsKey = fsRoots.join("\n");
 
   // The list is the daemon's, not a copy kept here: it is whatever the registry
   // actually loaded, so a configured MCP server shows up without a UI change.
@@ -94,7 +156,7 @@ export function SettingsDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, toolsEnabled]);
+  }, [open, toolsEnabled, rootsKey]);
 
   const [toolSaveFailed, setToolSaveFailed] = useState(false);
 
@@ -163,8 +225,84 @@ export function SettingsDialog({
       // without this one keypress would close the two.
       onClose={keyTarget ? () => undefined : onClose}
     >
-      {/* Appearance first: it is the cheapest change and the one a user is
-          most likely to have come for. Keys are the long task. */}
+      {/* Answers first: of everything in this dialog, these two are the only
+          settings that change what comes back from the next question. They
+          outrank theme and language, which change how it looks. */}
+      <section className="settings-group">
+        <h3 className="settings-group-title">{copy.settings.answers}</h3>
+        <p className="settings-group-note">{copy.settings.answersNote}</p>
+
+        <div className="settings-row">
+          <span className="settings-row-label">{copy.settings.route}</span>
+          {/* The three modes are laid out, not hidden behind a badge that
+              opens a menu: a floating menu inside `.dialog-body`, which
+              scrolls, would be clipped by its own container - and in a dialog
+              there is no width to save. */}
+          <div
+            className="settings-segmented"
+            role="radiogroup"
+            aria-label={copy.topbar.routeGroupAria}
+          >
+            {MODES.map((m, i) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={m === mode}
+                // A radio group is one stop in the tab order, not three: Tab
+                // reaches the chosen mode, and the arrows move within the
+                // choice. Without this, a keyboard user pays three stops to
+                // walk past a setting they are not changing.
+                tabIndex={m === mode ? 0 : -1}
+                className={`settings-segment${m === mode ? " settings-segment-on" : ""}`}
+                onClick={() => changeMode(m)}
+                onKeyDown={(e) => {
+                  const step =
+                    e.key === "ArrowRight" || e.key === "ArrowDown"
+                      ? 1
+                      : e.key === "ArrowLeft" || e.key === "ArrowUp"
+                        ? -1
+                        : 0;
+                  if (!step) return;
+                  e.preventDefault();
+                  const next = MODES[(i + step + MODES.length) % MODES.length];
+                  changeMode(next);
+                  // Selection follows focus here, so focus has to follow the
+                  // selection: the button being left behind is about to lose
+                  // its place in the tab order.
+                  const group = e.currentTarget.parentElement;
+                  const target = group?.children[MODES.indexOf(next)];
+                  if (target instanceof HTMLElement) target.focus();
+                }}
+              >
+                <ModeIcon mode={m} />
+                <span>{copy.topbar.modes[m]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-row">
+          {/* The count is the whole point of the label: switching retrieval on
+              over an empty library changes nothing, and the number is what
+              says so. */}
+          <span className="settings-row-label settings-row-label-icon">
+            {/* The same mark this control wore in the top bar: someone who
+                goes looking for it where it used to be recognises it here. */}
+            <BookSearchIcon />
+            {copy.topbar.consultDocs(documents.length)}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            className="settings-switch"
+            aria-checked={useRag}
+            aria-label={copy.topbar.consultDocs(documents.length)}
+            onClick={() => setUseRag((v) => !v)}
+          />
+        </div>
+      </section>
+
       <section className="settings-group">
         <h3 className="settings-group-title">{copy.settings.appearance}</h3>
 
@@ -206,6 +344,21 @@ export function SettingsDialog({
       <section className="settings-group">
         <h3 className="settings-group-title">{copy.providersView.title}</h3>
         <p className="settings-group-note">{copy.providersView.subtitle}</p>
+
+        {/* The memory reading belongs to the local engine, which is listed
+            right below it - not to the conversation, where it spent a
+            permanent slot on a number most users never need to act on. */}
+        <div className="settings-row">
+          <span className="settings-row-label">{copy.settings.memory}</span>
+          <VramChip
+            copy={copy}
+            localReady={localReady}
+            activeRssGb={activeRssGb}
+            plannedRamGb={plannedRamGb}
+            safeCeiling={safeCeiling}
+            hasReading={hasReading}
+          />
+        </div>
 
           <div className="ledger">
             <div className="ledger-head providers-columns">
@@ -291,6 +444,74 @@ export function SettingsDialog({
 
         {toolsEnabled && (
           <>
+            <h4 className="tools-active-title">{copy.settings.fsRootsTitle}</h4>
+            <p className="settings-group-note">{copy.settings.fsRootsNote}</p>
+            {fsRoots.length === 0 ? (
+              <p className="tools-status">{copy.settings.fsRootsEmpty}</p>
+            ) : (
+              <ul className="fs-roots-list">
+                {fsRoots.map((root) => (
+                  <li key={root} className="fs-roots-item">
+                    <span className="fs-roots-path" title={root}>
+                      {root}
+                    </span>
+                    <button
+                      type="button"
+                      className="fs-roots-remove"
+                      aria-label={copy.settings.fsRootRemoveLabel(root)}
+                      onClick={() => onUpdateFsRoots(fsRoots.filter((r) => r !== root))}
+                    >
+                      {copy.settings.fsRootRemove}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form
+              className="fs-roots-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const path = rootDraft.trim();
+                // Adding the same root twice would show a duplicate row that
+                // the remove button could not tell apart.
+                if (!path || fsRoots.includes(path)) return;
+                onUpdateFsRoots([...fsRoots, path]);
+                setRootDraft("");
+              }}
+            >
+              <input
+                type="text"
+                className="fs-roots-input"
+                value={rootDraft}
+                spellCheck={false}
+                placeholder={copy.settings.fsRootPlaceholder}
+                aria-label={copy.settings.fsRootAddLabel}
+                onChange={(e) => setRootDraft(e.target.value)}
+              />
+              {/* Hidden outside the Tauri shell (a plain `vite dev` browser
+                  tab), where no native dialog exists; the text field is the
+                  path that always works. */}
+              {hasNativePicker() && (
+                <button
+                  type="button"
+                  className="fs-roots-browse"
+                  onClick={() => {
+                    void (async () => {
+                      const picked = await pickFolder(copy.settings.fsRootPickTitle);
+                      // Cancelling returns null, and must not clear what the
+                      // user had already typed.
+                      if (picked) setRootDraft(picked);
+                    })();
+                  }}
+                >
+                  {copy.settings.fsRootBrowse}
+                </button>
+              )}
+              <button type="submit" className="fs-roots-submit" disabled={!rootDraft.trim()}>
+                {copy.settings.fsRootAdd}
+              </button>
+            </form>
+
             <h4 className="tools-active-title">{copy.settings.toolsActiveTitle}</h4>
             {toolsFailed ? (
               <p className="tools-status">{copy.settings.toolsLoadError}</p>

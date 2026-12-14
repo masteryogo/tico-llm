@@ -28,6 +28,7 @@ import { diskUsedGb, formatGb } from "./diskUsage";
 import { Composer } from "./components/Composer";
 import { MessageTurn } from "./components/MessageTurn";
 import { Locale, MESSAGES, readInitialLocale, UiCopy } from "./i18n";
+import type { Tab } from "./tabs";
 import {
   DownloadIcon,
   FolderPlusIcon,
@@ -50,9 +51,6 @@ function previewLine(preview: string): string {
   return preview.split("\n").find((line) => line.trim())?.trim() ?? "";
 }
 
-//: "providers" left when settings became a dialog: a dialog is not a
-//: destination, so it cannot be a value of whatever screen is showing.
-type Tab = "chat" | "models" | "rag";
 type ThemeMode = "light" | "dark";
 
 /**
@@ -372,6 +370,20 @@ export default function App() {
     }
   }
 
+  const fsRoots = status?.config.tool_fs_roots_list ?? [];
+
+  // Sent as a list, never as a joined string: the separator is the daemon's
+  // business, and guessing it here would break on the other platform.
+  async function handleUpdateFsRoots(next: string[]) {
+    try {
+      await api.updateConfig({ tool_fs_roots: next });
+      const st = await api.getStatus();
+      setStatus(st);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
   async function resolveApproval(approved: boolean) {
     const approval = pendingApproval;
     if (!approval) return;
@@ -615,7 +627,11 @@ export default function App() {
         tab={tab}
         setTab={setTab}
         diskUsedGb={diskUsed}
-        documents={documents}
+        // Own files only: a single docset is thousands of pages, and mixing
+        // them in meant the four titles the rail shows were DevDocs pages
+        // rather than the notes the user actually ingested.
+        documents={ownDocuments}
+        docsetCount={docsetCount}
         useRag={useRag}
         configuredCloudCount={configuredCloudCount}
         openSettings={() => setSettingsOpen(true)}
@@ -629,16 +645,7 @@ export default function App() {
       <main className="workspace">
         <TopBar
           copy={copy}
-          mode={mode}
-          changeMode={changeMode}
-          useRag={useRag}
-          setUseRag={setUseRag}
-          documents={documents}
           localReady={localReady}
-          activeRssGb={activeRssGb}
-          plannedRamGb={plannedRamGb}
-          safeCeiling={safeCeiling}
-          hasReading={status !== null}
           chatCatalog={chatCatalog}
           activeLocalModel={activeLocalModel}
           recommendedId={status?.recommended.model.id ?? null}
@@ -909,15 +916,6 @@ export default function App() {
                   <p className="view-subtitle">{copy.ragView.subtitle}</p>
                 </div>
 
-                {/* First on the page: adding a docset is the one thing here a
-                    user comes to do repeatedly, and it is the only part that
-                    can be unavailable, so it should not be found by scrolling. */}
-                <DevDocsPanel
-                  copy={copy}
-                  onChanged={refreshAll}
-                  onError={(message) => setError(message)}
-                />
-
                 <div className="split-panels">
                   <div className="panel-section">
                     <h3 className="panel-heading">{copy.ragView.ingestHeading}</h3>
@@ -1017,6 +1015,12 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* The heading names the tool that reads this table, so
+                    that the page says which corpus a question reaches.
+                    DevDocs has its own page and its own tool. */}
+                <h3 className="panel-heading">{copy.ragView.ownHeading}</h3>
+                <p className="panel-desc">{copy.ragView.ownDesc}</p>
+
                 <div className="ledger">
                   <div className="ledger-head docs-columns">
                     <span>{copy.ragView.colDoc}</span>
@@ -1060,12 +1064,36 @@ export default function App() {
 
                 {/* The rows are gone from the table but the pages are in the
                     index, and a count that silently dropped thousands of
-                    documents would read as data loss. */}
+                    documents would read as data loss. The note used to say
+                    "in the panel above"; the panel is a page now, so it
+                    carries the way there instead of just naming it. */}
                 {docsetPages > 0 && (
                   <p className="panel-desc">
-                    {copy.ragView.docsetsHidden(docsetPages, docsetCount)}
+                    {copy.ragView.docsetsElsewhere(docsetPages, docsetCount)}{" "}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setTab("docs")}
+                    >
+                      {copy.ragView.docsetsOpenBtn}
+                    </button>
                   </p>
                 )}
+              </>
+            )}
+
+            {tab === "docs" && (
+              <>
+                <div className="view-header">
+                  <h2 className="view-title">{copy.docsView.title}</h2>
+                  <p className="view-subtitle">{copy.docsView.subtitle}</p>
+                </div>
+
+                <DevDocsPanel
+                  copy={copy}
+                  onChanged={refreshAll}
+                  onError={(message) => setError(message)}
+                />
               </>
             )}
 
@@ -1151,6 +1179,18 @@ export default function App() {
         keysFeedback={keysFeedback}
         toolsEnabled={toolsEnabled}
         onToggleTools={handleToggleTools}
+        fsRoots={fsRoots}
+        onUpdateFsRoots={handleUpdateFsRoots}
+        mode={mode}
+        changeMode={changeMode}
+        useRag={useRag}
+        setUseRag={setUseRag}
+        documents={documents}
+        localReady={localReady}
+        activeRssGb={activeRssGb}
+        plannedRamGb={plannedRamGb}
+        safeCeiling={safeCeiling}
+        hasReading={status !== null}
       />
 
       {pendingApproval && (

@@ -94,6 +94,12 @@ export interface PublicConfig {
   openrouter_model: string;
   tools_enabled: boolean;
   tool_fs_roots: string | null;
+  /**
+   * The same roots, already split by the daemon. The raw string is joined with
+   * the platform's path separator, which this layer has no way to know, so the
+   * list is what the UI reads and writes.
+   */
+  tool_fs_roots_list: string[];
   tool_max_iterations: number;
   tool_overrides: Record<string, "allow" | "ask" | "deny">;
   mcp_servers: McpServerView[];
@@ -267,6 +273,26 @@ const FALLBACK_URL = import.meta.env.VITE_TICO_URL ?? "http://127.0.0.1:8000";
 
 let daemonUrl = FALLBACK_URL;
 let authToken: string | null = null;
+let insideShell = false;
+
+/** Whether the Tauri shell is present, and so whether native dialogs exist. */
+export function hasNativePicker(): boolean {
+  return insideShell;
+}
+
+/**
+ * Open the system folder picker; `null` when the user cancels or when there is
+ * no shell to ask. Callers treat both the same way: leave the field alone.
+ */
+export async function pickFolder(title: string): Promise<string | null> {
+  if (!insideShell) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (await invoke<string | null>("pick_folder", { title })) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Ask the Rust shell where the daemon is and which token to present.
@@ -282,8 +308,12 @@ export async function initDaemonConnection(): Promise<Bootstrap> {
     const report = await invoke<Bootstrap>("daemon_bootstrap");
     daemonUrl = report.url;
     authToken = await invoke<string | null>("daemon_token");
+    // Reaching this line proves the shell is there, which is the only way to
+    // know whether native commands such as the folder picker can be offered.
+    insideShell = true;
     return report;
   } catch {
+    insideShell = false;
     daemonUrl = FALLBACK_URL;
     authToken = null;
     return {

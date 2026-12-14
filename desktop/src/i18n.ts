@@ -66,6 +66,9 @@ export interface UiCopy {
     //: so the destination states its own cost before being opened.
     modelsOnDisk: string;
     diskSize: (gb: string) => string;
+    /** The DevDocs library, a footer row so it is reachable with none installed. */
+    referenceDocs: string;
+    docsetCount: (sets: number) => string;
     settings: string;
     backToChat: string;
   };
@@ -119,6 +122,13 @@ export interface UiCopy {
   settings: {
     title: string;
     close: string;
+    //: The two choices that rewrite the next answer: where it is computed
+    //: and whether the user's own documents are read before answering.
+    answers: string;
+    answersNote: string;
+    route: string;
+    //: The memory reading, beside the engines it measures.
+    memory: string;
     appearance: string;
     theme: string;
     language: string;
@@ -127,6 +137,16 @@ export interface UiCopy {
     toolsOn: string;
     toolsOff: string;
     toolsActiveTitle: string;
+    fsRootsTitle: string;
+    fsRootsNote: string;
+    fsRootsEmpty: string;
+    fsRootPlaceholder: string;
+    fsRootAdd: string;
+    fsRootBrowse: string;
+    fsRootPickTitle: string;
+    fsRootAddLabel: string;
+    fsRootRemove: string;
+    fsRootRemoveLabel: (root: string) => string;
     toolsLoading: string;
     toolsEmpty: string;
     toolsLoadError: string;
@@ -182,12 +202,12 @@ export interface UiCopy {
   };
   files: {
     title: string;
+    docsets: (n: number) => string;
     manage: string;
     empty: string;
   };
   context: {
     consulted: string;
-    indexedOnly: string;
     andMore: (count: number) => string;
   };
   composer: {
@@ -229,6 +249,8 @@ export interface UiCopy {
   ragView: {
     title: string;
     subtitle: string;
+    ownHeading: string;
+    ownDesc: string;
     ingestHeading: string;
     ingestDesc: string;
     ingestPlaceholder: string;
@@ -250,7 +272,12 @@ export interface UiCopy {
     colAction: string;
     emptyDocs: string;
     removeBtn: string;
-    docsetsHidden: (pages: number, sets: number) => string;
+    docsetsElsewhere: (pages: number, sets: number) => string;
+    docsetsOpenBtn: string;
+  };
+  docsView: {
+    title: string;
+    subtitle: string;
   };
   docsets: {
     heading: string;
@@ -350,6 +377,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       expand: "Expandir barra lateral",
       modelsOnDisk: "Modelos em disco",
       diskSize: (gb) => `${gb} GB`,
+      referenceDocs: "Documentação de referência",
+      docsetCount: (sets) => (sets === 1 ? "1 conjunto" : `${sets} conjuntos`),
       settings: "Configurações",
       backToChat: "Voltar à conversa",
     },
@@ -412,6 +441,11 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     settings: {
       title: "Configurações",
       close: "Fechar configurações",
+      answers: "Respostas",
+      answersNote:
+        "Onde a resposta é calculada e o que o modelo lê antes de responder.",
+      route: "Origem da resposta",
+      memory: "Memória em uso",
       appearance: "Aparência",
       theme: "Tema",
       language: "Idioma",
@@ -421,6 +455,18 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       toolsOn: "Ativadas",
       toolsOff: "Desativadas",
       toolsActiveTitle: "Ferramentas ativas",
+      fsRootsTitle: "Pastas acessíveis",
+      fsRootsNote:
+        "As ferramentas de arquivo e de Git só existem dentro das pastas listadas aqui. " +
+        "Sem nenhuma pasta, o modelo não lê disco algum.",
+      fsRootsEmpty: "Nenhuma pasta liberada — as ferramentas de arquivo e Git estão fora do ar.",
+      fsRootPlaceholder: "C:\\Users\\você\\projetos\\meu-projeto",
+      fsRootAdd: "Adicionar",
+      fsRootBrowse: "Procurar…",
+      fsRootPickTitle: "Escolha a pasta que o modelo pode ler",
+      fsRootAddLabel: "Caminho da pasta a liberar",
+      fsRootRemove: "Remover",
+      fsRootRemoveLabel: (root: string) => `Remover a pasta ${root}`,
       toolsLoading: "Carregando ferramentas...",
       toolsEmpty: "Nenhuma ferramenta disponível.",
       toolsLoadError: "Não foi possível listar as ferramentas.",
@@ -435,6 +481,18 @@ export const MESSAGES: Record<Locale, UiCopy> = {
           "Busca nos seus documentos locais trechos relevantes para uma pergunta e mostra de qual fonte vieram.",
         "tico-search_docs":
           "Busca na documentação offline de linguagens e frameworks (DevDocs) uma API, função ou conceito.",
+        "tico-read_file":
+          "Lê o conteúdo de um arquivo de texto, apenas dentro das pastas acessíveis.",
+        "tico-list_directory":
+          "Lista os arquivos e subpastas de um diretório, apenas dentro das pastas acessíveis.",
+        "tico-find_file":
+          "Procura um arquivo pelo nome nas pastas acessíveis, sem precisar do caminho completo.",
+        "tico-git_status":
+          "Mostra a branch atual e quais arquivos do repositório estão modificados ou fora do controle de versão. Só lê.",
+        "tico-git_log":
+          "Lista os commits recentes do repositório, do mais novo para o mais antigo. Só lê.",
+        "tico-git_diff":
+          "Mostra em formato de diff o que foi alterado e ainda não entrou em um commit. Só lê.",
       },
     },
     toolRun: {
@@ -497,13 +555,14 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       bm25Method: "BM25",
     },
     files: {
-      title: "Arquivos locais",
+      title: "Seus documentos",
+      docsets: (n) =>
+        `+ ${n === 1 ? "1 conjunto" : `${n} conjuntos`} do DevDocs`,
       manage: "Gerenciar",
       empty: "Nenhum documento indexado ainda.",
     },
     context: {
       consulted: "Consultando seus documentos",
-      indexedOnly: "No índice, fora desta resposta",
       andMore: (n) => `e mais ${n}`,
     },
     composer: {
@@ -545,9 +604,12 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       catalogNotes: {},
     },
     ragView: {
-      title: "Base de documentos locais",
+      title: "Seus documentos indexados",
       subtitle:
         "Indexação em SQLite FTS5 com ranking BM25 em disco local, sem enviar seus arquivos completos nem exigir PyTorch na memória.",
+      ownHeading: "Documentos que você indexou",
+      ownDesc:
+        "Seus arquivos e notas. O modelo os consulta com a ferramenta rag_search — a documentação do DevDocs é um acervo separado, com página e busca próprias.",
       ingestHeading: "Indexar arquivo ou pasta",
       ingestDesc:
         "Suporta Markdown, texto, código-fonte e PDFs (quando pypdf estiver instalado).",
@@ -571,14 +633,20 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       emptyDocs:
         "Nenhum documento indexado. Adicione um caminho ou salve uma nota acima.",
       removeBtn: "Remover",
-      docsetsHidden: (pages, sets) =>
-        `Mais ${pages.toLocaleString("pt-BR")} páginas em ${
+      docsetsElsewhere: (pages, sets) =>
+        `Há mais ${pages.toLocaleString("pt-BR")} páginas em ${
           sets === 1 ? "1 conjunto" : `${sets} conjuntos`
-        } de documentação, gerenciadas acima.`,
+        } do DevDocs, fora desta tabela e consultadas pela ferramenta search_docs.`,
+      docsetsOpenBtn: "Abrir a documentação de referência",
+    },
+    docsView: {
+      title: "Documentação de referência",
+      subtitle:
+        "Conjuntos do DevDocs baixados para o índice local. O modelo os consulta com a ferramenta search_docs — seus próprios arquivos ficam em “Seus documentos”, num acervo e numa busca separados.",
     },
     docsets: {
-      heading: "Documentação de linguagens (DevDocs)",
-      desc: "Baixe conjuntos de documentação do DevDocs para o índice local. Depois de indexados, funcionam offline e o modelo os consulta com a ferramenta search_docs.",
+      heading: "Catálogo do DevDocs",
+      desc: "Escolha conjuntos de documentação para baixar. Depois de indexados, funcionam offline, sem nova consulta à internet.",
       onlineOnly: "Requer internet",
       searchPlaceholder: "Buscar no catálogo (python, react, postgres...)",
       loadBtn: "Carregar catálogo",
@@ -674,6 +742,8 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       expand: "Expand sidebar",
       modelsOnDisk: "Models on disk",
       diskSize: (gb) => `${gb} GB`,
+      referenceDocs: "Reference documentation",
+      docsetCount: (sets) => (sets === 1 ? "1 set" : `${sets} sets`),
       settings: "Settings",
       backToChat: "Back to the conversation",
     },
@@ -736,6 +806,11 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     settings: {
       title: "Settings",
       close: "Close settings",
+      answers: "Answers",
+      answersNote:
+        "Where the answer is computed, and what the model reads before answering.",
+      route: "Answer source",
+      memory: "Memory in use",
       appearance: "Appearance",
       theme: "Theme",
       language: "Language",
@@ -745,6 +820,18 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       toolsOn: "On",
       toolsOff: "Off",
       toolsActiveTitle: "Active tools",
+      fsRootsTitle: "Accessible folders",
+      fsRootsNote:
+        "File and Git tools exist only inside the folders listed here. " +
+        "With no folder, the model reads no disk at all.",
+      fsRootsEmpty: "No folder allowed — the file and Git tools are offline.",
+      fsRootPlaceholder: "/home/you/projects/my-project",
+      fsRootAdd: "Add",
+      fsRootBrowse: "Browse…",
+      fsRootPickTitle: "Choose the folder the model may read",
+      fsRootAddLabel: "Path of the folder to allow",
+      fsRootRemove: "Remove",
+      fsRootRemoveLabel: (root: string) => `Remove the folder ${root}`,
       toolsLoading: "Loading tools...",
       toolsEmpty: "No tools available.",
       toolsLoadError: "Could not list the tools.",
@@ -759,6 +846,18 @@ export const MESSAGES: Record<Locale, UiCopy> = {
           "Searches your local documents for passages relevant to a question and shows where they came from.",
         "tico-search_docs":
           "Searches offline language and framework documentation (DevDocs) for an API, function or concept.",
+        "tico-read_file":
+          "Reads the contents of a text file, only inside the accessible folders.",
+        "tico-list_directory":
+          "Lists the files and subfolders of a directory, only inside the accessible folders.",
+        "tico-find_file":
+          "Finds a file by name in the accessible folders, without needing the full path.",
+        "tico-git_status":
+          "Shows the current branch and which repository files are modified or untracked. Read-only.",
+        "tico-git_log":
+          "Lists the repository's recent commits, newest first. Read-only.",
+        "tico-git_diff":
+          "Shows, as a unified diff, what changed and has not been committed yet. Read-only.",
       },
     },
     toolRun: {
@@ -819,13 +918,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       bm25Method: "BM25",
     },
     files: {
-      title: "Local files",
+      title: "Your documents",
+      docsets: (n) => `+ ${n === 1 ? "1 DevDocs set" : `${n} DevDocs sets`}`,
       manage: "Manage",
       empty: "No documents indexed yet.",
     },
     context: {
       consulted: "Searching your documents",
-      indexedOnly: "Indexed, not used for this answer",
       andMore: (n) => `and ${n} more`,
     },
     composer: {
@@ -881,9 +980,12 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       },
     },
     ragView: {
-      title: "Local document knowledge base",
+      title: "Your indexed documents",
       subtitle:
         "Indexed locally in SQLite FTS5 with BM25 ranking — no full-file cloud uploads and no PyTorch memory overhead.",
+      ownHeading: "Documents you indexed",
+      ownDesc:
+        "Your own files and notes. The model reads them with the rag_search tool — DevDocs documentation is a separate corpus, with its own page and its own search.",
       ingestHeading: "Index file or folder",
       ingestDesc:
         "Supports Markdown, plain text, source code, and PDFs (when pypdf is installed).",
@@ -906,14 +1008,20 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       colAction: "Action",
       emptyDocs: "No indexed documents yet. Add a path or save a quick note above.",
       removeBtn: "Remove",
-      docsetsHidden: (pages, sets) =>
-        `${pages.toLocaleString("en-US")} more pages in ${
-          sets === 1 ? "1 documentation set" : `${sets} documentation sets`
-        }, managed above.`,
+      docsetsElsewhere: (pages, sets) =>
+        `${pages.toLocaleString("en-US")} more pages sit in ${
+          sets === 1 ? "1 DevDocs set" : `${sets} DevDocs sets`
+        }, outside this table and read by the search_docs tool.`,
+      docsetsOpenBtn: "Open reference documentation",
+    },
+    docsView: {
+      title: "Reference documentation",
+      subtitle:
+        "DevDocs sets downloaded into the local index. The model reads them with the search_docs tool — your own files live under “Your documents”, a separate corpus with a separate search.",
     },
     docsets: {
-      heading: "Language documentation (DevDocs)",
-      desc: "Download documentation sets from DevDocs into the local index. Once indexed they work offline, and the model reads them with the search_docs tool.",
+      heading: "DevDocs catalogue",
+      desc: "Pick documentation sets to download. Once indexed they work offline, with no further trip to the internet.",
       onlineOnly: "Needs the internet",
       searchPlaceholder: "Search the catalogue (python, react, postgres...)",
       loadBtn: "Load catalogue",

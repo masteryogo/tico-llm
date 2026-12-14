@@ -286,6 +286,14 @@ struct Bootstrap {
     detail: Option<String>,
 }
 
+/// Builds a `Bootstrap` from the four facts the caller has to supply.
+///
+/// Named because clippy is right that the bare `Fn` type was unreadable, and
+/// because the three leading flags are positional and interchangeable to the
+/// compiler: the alias is where their order is written down.
+/// `(ready, managed, auth_required, problem, detail)`.
+type ReportFn<'a> = dyn Fn(bool, bool, bool, Option<&str>, Option<String>) -> Bootstrap + 'a;
+
 fn try_spawn(program: &str, endpoint: &Endpoint) -> Option<Child> {
     let mut cmd = Command::new(program);
     if program != "tico" {
@@ -388,7 +396,7 @@ fn bootstrap(endpoint: &Endpoint) -> (Bootstrap, Option<Child>) {
 /// naming it gets the user unstuck.
 fn start_daemon(
     endpoint: &Endpoint,
-    report: &dyn Fn(bool, bool, bool, Option<&str>, Option<String>) -> Bootstrap,
+    report: &ReportFn,
     replacing: Option<u64>,
 ) -> (Bootstrap, Option<Child>) {
     let Some((child, program)) = spawn_daemon(endpoint) else {
@@ -444,7 +452,13 @@ fn start_daemon(
                  Run `tico serve` in a terminal to see why."
             };
             (
-                report(false, true, false, Some("startup_failed"), Some(detail.into())),
+                report(
+                    false,
+                    true,
+                    false,
+                    Some("startup_failed"),
+                    Some(detail.into()),
+                ),
                 Some(child),
             )
         }

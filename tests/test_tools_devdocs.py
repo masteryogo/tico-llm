@@ -152,7 +152,8 @@ async def test_search_docs_ignores_filler_words_in_the_query(tmp_path: Path) -> 
     res = await provider.call_tool(
         _spec("search_docs"), {"query": "the difference between and merge"}
     )
-    assert res.content.split("\n\n---\n\n")[0].startswith("[1] pandas~3: reference/api/pandas.merge")
+    first = res.content.split("\n\n---\n\n")[0]
+    assert first.startswith("[1] pandas~3: reference/api/pandas.merge")
 
 
 def test_excerpt_keeps_short_text_whole() -> None:
@@ -174,7 +175,10 @@ def test_excerpt_without_a_term_falls_back_to_the_start() -> None:
 
 async def test_search_docs_returns_up_to_eight_pages(tmp_path: Path) -> None:
     rag = _rag(tmp_path)
-    pages = {f"reference/api/pandas.f{i}": f"<p>frame operation number {i} on frames</p>" for i in range(12)}
+    pages = {
+        f"reference/api/pandas.f{i}": f"<p>frame operation number {i} on frames</p>"
+        for i in range(12)
+    }
     await index_docset(rag, "pandas~3", pages)
     provider = build_native_provider(rag)
     res = await provider.call_tool(_spec("search_docs"), {"query": "frame operation"})

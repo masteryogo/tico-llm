@@ -107,22 +107,39 @@ async def test_rag_hybrid_rrf_with_optional_embeddings(tmp_path: Path) -> None:
     assert hits[0].title == "Doc B"
 
 
+# Both tests below assert against the active locale's own strings rather than
+# against Portuguese words. What they are about is which closing the preamble
+# chose, not which language it came out in, and CI runs with TICO_LANG=en:
+# hardcoding one language made them pass on a pt-BR machine and fail there.
 def test_rag_without_tools_still_allows_giving_up() -> None:
     """No tools means no second chance: admitting the miss is the honest answer."""
-    from tico_llm.core.rag import RetrievedChunk, augment_messages_with_rag
+    from tico_llm.core.locale import active_locale
+    from tico_llm.core.rag import (
+        _RAG_CLOSING,
+        _RAG_CLOSING_WITH_TOOLS,
+        RetrievedChunk,
+        augment_messages_with_rag,
+    )
 
     chunk = RetrievedChunk(
         chunk_id=1, document_id=1, source="/n.md", title="n.md",
         chunk_index=0, content="algo", score=1.0,
     )
     out = augment_messages_with_rag([{"role": "user", "content": "x"}], [chunk])
-    assert "diga isso claramente" in out[0]["content"]
-    assert "ferramentas disponíveis" not in out[0]["content"]
+    locale = active_locale()
+    assert _RAG_CLOSING[locale] in out[0]["content"]
+    assert _RAG_CLOSING_WITH_TOOLS[locale] not in out[0]["content"]
 
 
 def test_rag_with_tools_sends_the_model_looking() -> None:
     """Retrieval misses often, so the preamble must not end the turn."""
-    from tico_llm.core.rag import RetrievedChunk, augment_messages_with_rag
+    from tico_llm.core.locale import active_locale
+    from tico_llm.core.rag import (
+        _RAG_CLOSING,
+        _RAG_CLOSING_WITH_TOOLS,
+        RetrievedChunk,
+        augment_messages_with_rag,
+    )
 
     chunk = RetrievedChunk(
         chunk_id=1, document_id=1, source="/n.md", title="n.md",
@@ -131,5 +148,6 @@ def test_rag_with_tools_sends_the_model_looking() -> None:
     out = augment_messages_with_rag(
         [{"role": "user", "content": "x"}], [chunk], tools_available=True
     )
-    assert "ferramentas disponíveis" in out[0]["content"]
-    assert "diga isso claramente" not in out[0]["content"]
+    locale = active_locale()
+    assert _RAG_CLOSING_WITH_TOOLS[locale] in out[0]["content"]
+    assert _RAG_CLOSING[locale] not in out[0]["content"]

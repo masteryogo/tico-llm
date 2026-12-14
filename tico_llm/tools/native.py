@@ -43,8 +43,11 @@ async def _retrieve_filtered(
 #: Words that carry no meaning in a documentation query. The retrieval ORs every
 #: term, so "difference between merge and join" would otherwise rank pages on
 #: "between" and "and" alongside the ones about merge and join.
+#: Kept as prose rather than a list of quoted strings: SIM905 would spell
+#: these 33 words out one by one, which is the same data and much harder to
+#: scan when a word has to be added or removed.
 _DOC_STOPWORDS = frozenset(
-    "a an and are as at be between by can do does for from how in is it of on or "
+    "a an and are as at be between by can do does for from how in is it of on or "  # noqa: SIM905
     "the to versus vs what when which with work works difference differences".split()
 )
 

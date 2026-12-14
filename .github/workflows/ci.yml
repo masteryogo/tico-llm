@@ -1,9 +1,12 @@
 name: CI
 
 on:
+  # Only when main is updated. The pull_request trigger was removed on
+  # request: nothing is checked before a merge any more, so a red main is
+  # found after the fact, not before. `workflow_dispatch` stays as the way
+  # to check a branch by hand before merging it.
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

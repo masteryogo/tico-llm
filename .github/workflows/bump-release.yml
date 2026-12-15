@@ -1,0 +1,70 @@
+name: Bump & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version increment (ignored when 'version' is set)
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: Optional explicit version (e.g. 0.4.1 or 0.5.0-rc1)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  bump:
+    name: Bump version and trigger Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Bump manifests and verify sync
+        id: bump
+        run: |
+          target="${{ inputs.version }}"
+          if [ -z "$target" ]; then
+            target="${{ inputs.bump }}"
+          fi
+          next_version="$(python scripts/bump_version.py "$target" --porcelain)"
+          python scripts/check_version_sync.py
+          echo "version=$next_version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$next_version" >> "$GITHUB_OUTPUT"
+
+      - name: Commit, tag, and push
+        run: |
+          tag="${{ steps.bump.outputs.tag }}"
+          if git rev-parse "$tag" >/dev/null 2>&1; then
+            echo "::error::Tag $tag already exists."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml desktop/package.json desktop/src-tauri/tauri.conf.json desktop/src-tauri/Cargo.toml
+          git commit -m "chore(release): $tag"
+          git tag "$tag"
+          git push origin main
+          git push origin "$tag"
+
+      - name: Trigger Release workflow on new tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run release.yml --ref "${{ steps.bump.outputs.tag }}"

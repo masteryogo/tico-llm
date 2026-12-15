@@ -70,6 +70,8 @@ export interface RuntimeStatus {
   rss_mb: number;
   uptime_s: number;
   error: string | null;
+  /** Whether the loaded model's chat template declares tools. */
+  supports_tools?: boolean | null;
 }
 
 export interface ProviderStatus {
@@ -388,6 +390,10 @@ export const api = {
     jsonFetch<{ deleted: boolean }>(`/api/conversations/${conversationId}`, {
       method: "DELETE",
     }),
+  deleteAllConversations: () =>
+    jsonFetch<{ deleted: number }>("/api/conversations", {
+      method: "DELETE",
+    }),
   listDocuments: () => jsonFetch<DocumentRecord[]>("/api/rag/documents"),
   ingestPath: (path: string, recursive = true) =>
     jsonFetch<{ ingested: number }>("/api/rag/ingest/path", {
@@ -511,7 +517,7 @@ export async function streamChat(
   }
 
   const baseMeta: StreamMeta = {
-    provider: resp.headers.get("X-Tico-Provider") ?? "unknown",
+    provider: resp.headers.get("X-Tico-Provider") ?? "",
     model: resp.headers.get("X-Tico-Model") ?? "auto",
     fallback_used: resp.headers.get("X-Tico-Fallback") === "true",
   };

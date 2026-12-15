@@ -231,6 +231,7 @@ the daemon automatically if needed).
 | `tico mode <MODE>` | `auto \| local \| cloud_free` | Set the default routing mode in `config.json` |
 | `tico keys` | `--groq`, `--gemini`, `--openrouter` | Save free cloud API keys into `config.json` |
 | `tico serve` | `--host`, `-p/--port`, `--mode`, `--auth/--no-auth` | Start the FastAPI daemon (`127.0.0.1:8000` by default) |
+| `tico stop` | `--host`, `-p/--port`, `--json` | Stop the running local Tico daemon |
 | `tico chat [PROMPT]` | `--url`, `-m/--model`, `--mode`, `--rag`, `--no-autostart`, `--inline`, `--json` | Interactive TUI, or one-shot answer (supports stdin piping) |
 | `tico rag add <PATH>` | `--recursive/--no-recursive` | Index a file or directory into SQLite FTS5 |
 | `tico rag list` | `--json` | List indexed documents |

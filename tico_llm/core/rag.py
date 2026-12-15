@@ -242,9 +242,18 @@ class LocalRAGEngine:
                 continue
         return results
 
-    async def retrieve(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
+    async def retrieve(
+        self,
+        query: str,
+        top_k: int = 5,
+        source_prefix: str | None = None,
+    ) -> list[RetrievedChunk]:
         """Retrieve relevant chunks using FTS5 BM25 and optional Reciprocal Rank Fusion."""
-        bm25_hits: list[ChunkMatch] = self.storage.search_fts(query, top_k=max(top_k * 3, 12))
+        bm25_hits: list[ChunkMatch] = self.storage.search_fts(
+            query,
+            top_k=max(top_k * 3, 12),
+            source_prefix=source_prefix,
+        )
 
         query_vec: list[float] | None = None
         if self.local_runtime is not None:
@@ -253,6 +262,10 @@ class LocalRAGEngine:
                 query_vec = vecs[0]
 
         dense_rows = self.storage.iter_embedded_chunks() if query_vec is not None else []
+        if source_prefix is not None and dense_rows:
+            dense_rows = [
+                r for r in dense_rows if str(r["source"]).startswith(source_prefix)
+            ]
         if not query_vec or not dense_rows:
             return [
                 RetrievedChunk(

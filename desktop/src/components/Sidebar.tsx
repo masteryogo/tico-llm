@@ -43,6 +43,7 @@ export type SidebarProps = {
   createNewConversation: () => void;
   selectConversation: (id: string) => void;
   removeConversation: (id: string) => void;
+  removeAllConversations: () => void;
 
 };
 
@@ -63,6 +64,7 @@ export function Sidebar({
   createNewConversation,
   selectConversation,
   removeConversation,
+  removeAllConversations,
 }: SidebarProps) {
   return (
     <aside className="rail" id="tico-rail">
@@ -85,14 +87,27 @@ export function Sidebar({
       <div className="rail-history-wrap">
         <div className="rail-section-bar">
           <span className="rail-section-title">{copy.history.title}</span>
-          <button
-            type="button"
-            className="new-conv-btn"
-            onClick={createNewConversation}
-          >
-            <PlusIcon />
-            {copy.history.newBtn}
-          </button>
+          <div className="rail-section-actions">
+            {conversations.length > 0 && (
+              <button
+                type="button"
+                className="clear-conv-btn"
+                aria-label={copy.history.deleteAllAria}
+                title={copy.history.deleteAllTitle}
+                onClick={removeAllConversations}
+              >
+                <TrashIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="new-conv-btn"
+              onClick={createNewConversation}
+            >
+              <PlusIcon />
+              {copy.history.newBtn}
+            </button>
+          </div>
         </div>
 
         <div className="history-list">

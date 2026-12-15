@@ -154,9 +154,11 @@ _TOOL_SYSTEM_GUIDANCE = (
 #: access") made the model produce it instead of avoiding it -- a small model
 #: reads the words, not the negation -- and tool calls fell from 3/3 to 0/3.
 _POST_TOOL_GUIDANCE = (
-    "Answer the user's request in your own words, in the same language the user "
-    "wrote in. Do not paste the raw tool output back verbatim, and never include "
-    "tool or template markup such as <tool_response> tags in your reply."
+    "Ground your answer in the tool output, cite the page titles or file paths "
+    "you used, and state explicitly if the search found nothing or omitted a "
+    "requested detail instead of guessing. Answer in your own words, in the same "
+    "language the user wrote in, without pasting raw tool output verbatim or "
+    "including <tool_response> tags."
 )
 
 

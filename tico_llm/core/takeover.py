@@ -133,6 +133,71 @@ class Takeover:
     stopped_pid: int | None = None
 
 
+@dataclass(frozen=True)
+class StopResult:
+    """What happened when asked to stop the daemon on ``port``."""
+
+    outcome: Literal["not_running", "stopped", "foreign", "failed"]
+    probe: Probe
+    stopped_pid: int | None = None
+
+
+def _shutdown_tico_daemon(
+    settings: TicoSettings,
+    host: str,
+    port: int,
+    probe: Probe,
+    token: str | None = None,
+    timeout: float = RELEASE_TIMEOUT,
+) -> tuple[bool, int | None]:
+    """Ask a Tico daemon to stop gracefully, falling back to the recorded PID."""
+    deadline = time.monotonic() + timeout
+    # Ask first. A daemon that stops on request runs its own shutdown path and
+    # reaps the llama-server it spawned; one we kill leaves that child holding
+    # several GB of RAM.
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    # A failure here is expected against a daemon too old to have the endpoint,
+    # or one that drops the connection as it exits. Whether the port is
+    # actually released is the only answer that matters, and that is the wait.
+    with contextlib.suppress(httpx.HTTPError):
+        httpx.post(
+            f"http://{host}:{port}/api/shutdown",
+            headers=headers,
+            timeout=PROBE_TIMEOUT,
+        )
+
+    if _wait_for_release(host, port, deadline):
+        return True, probe.pid
+
+    # It would not go quietly. The record is what lets us stop it anyway, and
+    # it only names a process whose identity it can prove.
+    stopped = terminate_recorded(settings, timeout=max(1.0, deadline - time.monotonic()))
+    if stopped is not None and _wait_for_release(host, port, time.monotonic() + timeout):
+        return True, stopped
+    return False, None
+
+
+def stop_daemon(
+    settings: TicoSettings,
+    host: str,
+    port: int,
+    token: str | None = None,
+    timeout: float = RELEASE_TIMEOUT,
+) -> StopResult:
+    """Stop whichever Tico daemon is listening on ``port``."""
+    probe = probe_port(host, port)
+    if probe.kind == "free":
+        return StopResult(outcome="not_running", probe=probe)
+    if probe.kind == "foreign":
+        return StopResult(outcome="foreign", probe=probe)
+    stopped, stopped_pid = _shutdown_tico_daemon(
+        settings, host, port, probe, token=token, timeout=timeout
+    )
+    if stopped:
+        return StopResult(outcome="stopped", probe=probe, stopped_pid=stopped_pid)
+    return StopResult(outcome="failed", probe=probe)
+
+
 def claim_port(
     settings: TicoSettings,
     host: str,
@@ -155,27 +220,9 @@ def claim_port(
     if not probe.is_stale:
         return Takeover(outcome="occupied_same", probe=probe)
 
-    deadline = time.monotonic() + timeout
-    # Ask first. A daemon that stops on request runs its own shutdown path and
-    # reaps the llama-server it spawned; one we kill leaves that child holding
-    # several GB of RAM.
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    # A failure here is expected against a daemon too old to have the endpoint,
-    # or one that drops the connection as it exits. Whether the port is
-    # actually released is the only answer that matters, and that is the wait.
-    with contextlib.suppress(httpx.HTTPError):
-        httpx.post(
-            f"http://{host}:{port}/api/shutdown",
-            headers=headers,
-            timeout=PROBE_TIMEOUT,
-        )
-
-    if _wait_for_release(host, port, deadline):
-        return Takeover(outcome="taken", probe=probe, stopped_pid=probe.pid)
-
-    # It would not go quietly. The record is what lets us stop it anyway, and
-    # it only names a process whose identity it can prove.
-    stopped = terminate_recorded(settings, timeout=max(1.0, deadline - time.monotonic()))
-    if stopped is not None and _wait_for_release(host, port, time.monotonic() + timeout):
-        return Takeover(outcome="taken", probe=probe, stopped_pid=stopped)
+    stopped, stopped_pid = _shutdown_tico_daemon(
+        settings, host, port, probe, token=token, timeout=timeout
+    )
+    if stopped:
+        return Takeover(outcome="taken", probe=probe, stopped_pid=stopped_pid)
     return Takeover(outcome="failed", probe=probe)

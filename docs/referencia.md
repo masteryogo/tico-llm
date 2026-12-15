@@ -233,6 +233,7 @@ automaticamente se necessário).
 | `tico mode <MODO>` | `auto \| local \| cloud_free` | Define o modo de roteamento padrão em `config.json` |
 | `tico keys` | `--groq`, `--gemini`, `--openrouter` | Salva chaves gratuitas de nuvem em `config.json` |
 | `tico serve` | `--host`, `-p/--port`, `--mode`, `--auth/--no-auth` | Sobe o daemon FastAPI (`127.0.0.1:8000` por padrão) |
+| `tico stop` | `--host`, `-p/--port`, `--json` | Encerra o daemon local do Tico em execução |
 | `tico chat [PROMPT]` | `--url`, `-m/--model`, `--mode`, `--rag`, `--no-autostart`, `--inline`, `--json` | TUI interativa, ou resposta única (aceita entrada via stdin) |
 | `tico rag add <CAMINHO>` | `--recursive/--no-recursive` | Indexa arquivo ou pasta no SQLite FTS5 |
 | `tico rag list` | `--json` | Lista documentos indexados |

@@ -33,13 +33,23 @@ export type DialogProps = {
   children: ReactNode;
   /** `small` is a narrow pop-up for a single field. */
   size?: "small";
+  /** When false, hides the close button and ignores Escape / backdrop clicks. */
+  dismissible?: boolean;
 };
 
-export function Dialog({ open, title, closeLabel, onClose, children, size }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  closeLabel,
+  onClose,
+  children,
+  size,
+  dismissible = true,
+}: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
-  useDismissMenu(open, useCallback(() => onClose(), [onClose]), panelRef);
+  useDismissMenu(open && dismissible, useCallback(() => onClose(), [onClose]), panelRef);
 
   useEffect(() => {
     if (!open) return;
@@ -91,15 +101,17 @@ export function Dialog({ open, title, closeLabel, onClose, children, size }: Dia
       >
         <header className="dialog-head">
           <h2 className="dialog-title">{title}</h2>
-          <button
-            type="button"
-            className="dialog-close"
-            aria-label={closeLabel}
-            title={closeLabel}
-            onClick={onClose}
-          >
-            <CloseIcon />
-          </button>
+          {dismissible && (
+            <button
+              type="button"
+              className="dialog-close"
+              aria-label={closeLabel}
+              title={closeLabel}
+              onClick={onClose}
+            >
+              <CloseIcon />
+            </button>
+          )}
         </header>
 
         <div className="dialog-body">{children}</div>

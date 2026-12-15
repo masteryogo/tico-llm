@@ -251,3 +251,65 @@ def test_a_corrupt_record_is_treated_as_absent(tmp_path: Path) -> None:
     record_path(settings).write_text("{not json", encoding="utf-8")
     assert read_record(settings) is None
     assert terminate_recorded(settings) is None
+
+
+# --- tico stop / stop_daemon ----------------------------------------------
+
+
+def test_stop_daemon_when_free_reports_not_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(takeover_mod, "probe_port", lambda *a, **k: Probe(kind="free"))
+    result = takeover_mod.stop_daemon(_settings(tmp_path), "127.0.0.1", 8000)
+    assert result.outcome == "not_running"
+
+
+def test_stop_daemon_refuses_foreign_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(takeover_mod, "probe_port", lambda *a, **k: Probe(kind="foreign"))
+    killed: list[Any] = []
+    monkeypatch.setattr(takeover_mod, "terminate_recorded", lambda *a, **k: killed.append(a))
+    result = takeover_mod.stop_daemon(_settings(tmp_path), "127.0.0.1", 8000)
+    assert result.outcome == "foreign"
+    assert killed == []
+
+
+def test_stop_daemon_stops_tico_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        takeover_mod,
+        "probe_port",
+        lambda *a, **k: Probe(kind="tico", api_version=API_VERSION, pid=123),
+    )
+    asked: list[str] = []
+    monkeypatch.setattr(
+        takeover_mod.httpx, "post", lambda url, **k: asked.append(url) or None
+    )
+    monkeypatch.setattr(takeover_mod, "_wait_for_release", lambda *a, **k: True)
+    result = takeover_mod.stop_daemon(_settings(tmp_path), "127.0.0.1", 8000)
+    assert result.outcome == "stopped"
+    assert result.stopped_pid == 123
+    assert asked and asked[0].endswith("/api/shutdown")
+
+
+def test_cli_stop_json_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from tico_llm.cli import main as cli_main
+
+    monkeypatch.setattr(
+        cli_main,
+        "stop_daemon",
+        lambda *a, **k: takeover_mod.StopResult(
+            outcome="stopped",
+            probe=Probe(kind="tico", api_version=API_VERSION, pid=321),
+            stopped_pid=321,
+        ),
+    )
+    res = CliRunner().invoke(cli_main.app, ["stop", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.stdout)
+    assert payload["outcome"] == "stopped"
+    assert payload["stopped_pid"] == 321

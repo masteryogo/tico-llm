@@ -108,6 +108,7 @@ export default function App() {
   // whole record, not the id: the dialog names the conversation and counts
   // what is about to be lost, and both are gone from the list after the call.
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
+  const [pendingDeleteAll, setPendingDeleteAll] = useState(false);
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -123,6 +124,8 @@ export default function App() {
   // that the pause is deliberate rather than a hang. See streamPacing.ts.
   const [holding, setHolding] = useState(false);
   const [busyLocal, setBusyLocal] = useState(false);
+  const [loadingModelName, setLoadingModelName] = useState<string | null>(null);
+  const [noToolsWarningModel, setNoToolsWarningModel] = useState<string | null>(null);
   // Deleting is irreversible and the weights took a long download to get, so
   // the first click only arms the button; the second one, which names the
   // size being freed, is what deletes.
@@ -163,6 +166,7 @@ export default function App() {
   // Memoised so the mount effect can depend on it honestly; it only changes
   // when the locale does, because the error copy is locale-specific.
   const isDownloading = Boolean(status?.local_runtime.download);
+  const fastPoll = isDownloading || loadingModelName !== null;
 
   const refreshAll = useCallback(async () => {
     try {
@@ -217,13 +221,13 @@ export default function App() {
         })
         .catch(() => {});
       // 6 s is fine for idle telemetry but far too slow to read as progress,
-      // so poll every second while a download is actually moving.
-    }, isDownloading ? 1000 : 6000);
+      // so poll every second while a download or model load is moving.
+    }, fastPoll ? 1000 : 6000);
     return () => clearInterval(timer);
     // Depend on the boolean, not on the progress object: the object's identity
     // changes on every poll, which would tear down and rebuild the interval
     // each second instead of switching cadence once.
-  }, [isDownloading]);
+  }, [fastPoll]);
 
   useEffect(() => {
     document.documentElement.setAttribute("lang", locale);
@@ -306,6 +310,22 @@ export default function App() {
     }
   }
 
+  function removeAllConversations() {
+    if (conversations.length > 0) setPendingDeleteAll(true);
+  }
+
+  async function confirmRemoveAllConversations() {
+    setPendingDeleteAll(false);
+    try {
+      await api.deleteAllConversations();
+      setConversations([]);
+      setActiveConvId(null);
+      setMessages([]);
+    } catch (e) {
+      setError(describeError(e, copy));
+    }
+  }
+
   async function changeMode(nextMode: RoutingMode) {
     setMode(nextMode);
     try {
@@ -317,18 +337,34 @@ export default function App() {
   }
 
   async function toggleLocalRuntime(modelId?: string) {
+    const isUnloading = !modelId && status?.local_runtime.state === "ready";
+    const targetId = modelId ?? status?.recommended.model.id ?? null;
+    const targetItem = targetId
+      ? catalog.find((c) => c.model.id === targetId)
+      : undefined;
+    const targetLabel =
+      targetItem?.model.display_name ?? targetId ?? copy.meter.localFallbackName;
+
     setBusyLocal(true);
     setError(null);
+    if (!isUnloading) {
+      setLoadingModelName(targetLabel);
+    }
     try {
-      if (!modelId && status?.local_runtime.state === "ready") {
+      if (isUnloading) {
         await api.stopLocal();
+        await refreshAll();
       } else {
-        await api.startLocal(modelId ?? null, true);
+        const nextRuntime = await api.startLocal(modelId ?? null, true);
+        await refreshAll();
+        if (nextRuntime.supports_tools === false) {
+          setNoToolsWarningModel(nextRuntime.model_name ?? targetLabel);
+        }
       }
-      await refreshAll();
     } catch (e) {
       setError(describeError(e, copy));
     } finally {
+      setLoadingModelName(null);
       setBusyLocal(false);
     }
   }
@@ -640,6 +676,7 @@ export default function App() {
         createNewConversation={createNewConversation}
         selectConversation={selectConversation}
         removeConversation={removeConversation}
+        removeAllConversations={removeAllConversations}
       />
 
       <main className="workspace">
@@ -1160,6 +1197,38 @@ export default function App() {
         </div>
       </Dialog>
 
+      <Dialog
+        open={pendingDeleteAll}
+        size="small"
+        title={copy.history.confirmDeleteAllTitle}
+        closeLabel={copy.history.confirmCancel}
+        onClose={() => setPendingDeleteAll(false)}
+      >
+        <div className="confirm-form">
+          <p className="confirm-text">
+            {copy.history.confirmDeleteAllBody(conversations.length)}
+          </p>
+          <p className="confirm-note">{copy.history.confirmIrreversible}</p>
+          <div className="confirm-actions">
+            <button
+              type="button"
+              className="action-btn"
+              data-autofocus
+              onClick={() => setPendingDeleteAll(false)}
+            >
+              {copy.history.confirmCancel}
+            </button>
+            <button
+              type="button"
+              className="action-btn action-btn-danger"
+              onClick={confirmRemoveAllConversations}
+            >
+              {copy.history.confirmDelete}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+
       <SettingsDialog
         copy={copy}
         open={settingsOpen}
@@ -1223,6 +1292,70 @@ export default function App() {
           </div>
         </Dialog>
       )}
+
+      <Dialog
+        open={loadingModelName !== null}
+        size="small"
+        dismissible={false}
+        title={copy.modelPicker.loadingTitle}
+        closeLabel={copy.settings.close}
+        onClose={() => {}}
+      >
+        <div className="confirm-form">
+          <p className="confirm-text">
+            {download
+              ? copy.modelPicker.loadingDownloading(loadingModelName ?? "")
+              : copy.modelPicker.loadingMemory(loadingModelName ?? "")}
+          </p>
+          <div className="model-load-progress">
+            {download && (
+              <div className="meter-download-label">
+                <span>{download.model_id}</span>
+                <span>
+                  {downloadPct !== null
+                    ? `${downloadPct.toFixed(0)}%`
+                    : `${(download.downloaded_bytes / 1e9).toFixed(2)} GB`}
+                </span>
+              </div>
+            )}
+            <div className="meter-track" aria-busy="true">
+              {download ? (
+                <div
+                  className="meter-fill-download"
+                  style={{ width: `${downloadPct ?? 0}%` }}
+                />
+              ) : (
+                <div className="model-load-indeterminate" />
+              )}
+            </div>
+          </div>
+          <p className="confirm-note">{copy.modelPicker.loadingHint}</p>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={noToolsWarningModel !== null}
+        size="small"
+        title={copy.modelPicker.noToolsTitle}
+        closeLabel={copy.settings.close}
+        onClose={() => setNoToolsWarningModel(null)}
+      >
+        <div className="confirm-form">
+          <p className="confirm-text">
+            {copy.modelPicker.noToolsBody(noToolsWarningModel ?? "")}
+          </p>
+          <div className="confirm-actions">
+            <button
+              type="button"
+              className="action-btn action-btn-primary"
+              data-autofocus
+              onClick={() => setNoToolsWarningModel(null)}
+            >
+              {copy.modelPicker.noToolsOk}
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

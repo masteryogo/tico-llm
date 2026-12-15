@@ -33,6 +33,7 @@ from tico_llm.core.auth import (
     TOKEN_ENV_VAR,
     is_loopback_host,
     load_or_create_token,
+    read_token,
     require_auth_for_host,
 )
 from tico_llm.core.catalog import CATALOG, get_model, plan_for_model, recommend_model
@@ -58,7 +59,7 @@ from tico_llm.core.service import (
     uninstall as uninstall_service,
 )
 from tico_llm.core.storage import PocketStorage
-from tico_llm.core.takeover import claim_port
+from tico_llm.core.takeover import claim_port, stop_daemon
 from tico_llm.tools.devdocs import (
     download_db_json,
     fetch_db_json,
@@ -854,6 +855,57 @@ def serve(
     # still runs and the llama-server child is reaped.
     fastapi_app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
     server.run()
+
+
+@app.command(help=t("stop.help"))
+def stop(
+    ctx: typer.Context,
+    host: str = typer.Option("127.0.0.1", "--host", help=t("serve.host_help")),
+    port: int = typer.Option(8000, "--port", "-p", help=t("serve.port_help")),
+    json_out: bool = typer.Option(False, "--json", help=t("app.json_help")),
+) -> None:
+    """Stop the running local Tico daemon."""
+    ui = _get_ctx(ctx, json_output=json_out)
+    settings = load_settings(create_dirs=False)
+    token = read_token(settings)
+    result = stop_daemon(settings, host, port, token=token)
+
+    if json_out:
+        _emit_json(
+            {
+                "outcome": result.outcome,
+                "host": host,
+                "port": port,
+                "stopped_pid": result.stopped_pid,
+            }
+        )
+        if result.outcome in ("foreign", "failed"):
+            raise typer.Exit(EXIT_UNAVAILABLE)
+        return
+
+    if result.outcome == "not_running":
+        ui.out.print(t("stop.not_running", host=host, port=port))
+        return
+    if result.outcome == "foreign":
+        ui.render_error(
+            t("serve.port_busy_title", port=port),
+            t("serve.port_busy_body", port=port),
+            fix=t("serve.port_busy_fix"),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE)
+    if result.outcome == "failed":
+        pid = result.probe.pid if result.probe.pid is not None else "?"
+        ui.render_error(
+            t("stop.failed_title", port=port),
+            t("stop.failed_body", port=port),
+            fix=t("stop.failed_fix", pid=pid),
+        )
+        raise typer.Exit(EXIT_UNAVAILABLE)
+
+    if result.stopped_pid is not None:
+        ui.step_done(t("stop.done", pid=result.stopped_pid))
+    else:
+        ui.step_done(t("stop.done_no_pid"))
 
 
 @app.command()

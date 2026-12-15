@@ -257,6 +257,11 @@ class PocketStorage:
             cur = conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
             return cur.rowcount > 0
 
+    def delete_all_conversations(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM conversations")
+            return cur.rowcount
+
     def add_message(
         self,
         conversation_id: str,
@@ -456,13 +461,39 @@ class PocketStorage:
             )
             return cur.rowcount
 
-    def search_fts(self, query: str, top_k: int = 8) -> list[ChunkMatch]:
-        fts_query = sanitize_fts5_query(query)
-        if not fts_query:
-            return []
+    def get_document_chunks(self, source: str) -> list[str]:
+        """Return every chunk of the document at ``source`` in order."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
+                SELECT c.content
+                FROM chunks c
+                JOIN documents d ON d.id = c.document_id
+                WHERE d.source = ?
+                ORDER BY c.chunk_index ASC
+                """,
+                (source,),
+            ).fetchall()
+        return [str(r["content"]) for r in rows]
+
+    def search_fts(
+        self,
+        query: str,
+        top_k: int = 8,
+        source_prefix: str | None = None,
+    ) -> list[ChunkMatch]:
+        fts_query = sanitize_fts5_query(query)
+        if not fts_query:
+            return []
+        where = "WHERE chunks_fts MATCH ?"
+        params: list[Any] = [fts_query]
+        if source_prefix is not None:
+            where += " AND d.source LIKE ? ESCAPE '\\'"
+            params.append(self._like_prefix(source_prefix))
+        params.append(top_k)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
                 SELECT c.id AS chunk_id,
                        c.document_id,
                        d.source,
@@ -473,11 +504,11 @@ class PocketStorage:
                 FROM chunks_fts
                 JOIN chunks c ON c.id = chunks_fts.rowid
                 JOIN documents d ON d.id = c.document_id
-                WHERE chunks_fts MATCH ?
+                {where}
                 ORDER BY bm25_rank ASC
                 LIMIT ?
                 """,
-                (fts_query, top_k),
+                tuple(params),
             ).fetchall()
         # SQLite bm25() returns negative scores (more negative = better match)
         return [

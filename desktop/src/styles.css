@@ -909,6 +909,31 @@ textarea {
   color: var(--accent);
 }
 
+.rail-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clear-conv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.clear-conv-btn:hover {
+  border-color: var(--danger);
+  background: var(--surface-hover);
+  color: var(--danger);
+}
+
 .history-list {
   flex: 1;
   overflow-y: auto;
@@ -2852,6 +2877,30 @@ textarea {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 8px;
+}
+
+.model-load-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.model-load-indeterminate {
+  width: 38%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  animation: model-load-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes model-load-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
 }
 
 /* Pop-up for one engine's key, over the settings dialog. */

@@ -1282,10 +1282,20 @@ class TicoTuiApp(App[int]):
                         key = "tui.tools.step_ran" if step.get("executed") else (
                             "tui.tools.step_denied"
                         )
+                        preview = next(
+                            (
+                                ln.strip()
+                                for ln in str(step.get("content_preview") or "").splitlines()
+                                if ln.strip()
+                            ),
+                            "",
+                        )
+                        line = t(key, tool=step.get("tool", "?"), access=step.get("access", "?"))
+                        if preview:
+                            snippet = preview[:90] + ("…" if len(preview) > 90 else "")
+                            line = f"{line.rstrip()}\n> `{snippet.replace('`', '')}`\n\n"
                         async with paint_lock:
-                            await md_stream.write(
-                                t(key, tool=step.get("tool", "?"), access=step.get("access", "?"))
-                            )
+                            await md_stream.write(line)
                         continue
 
                     approval = chunk.get("tico_tool_approval")

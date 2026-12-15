@@ -9,6 +9,7 @@ has configured ``tool_fs_roots`` -- ``read_file``, ``list_directory`` and
 
 from __future__ import annotations
 
+import inspect
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -18,7 +19,7 @@ from typing import Any
 
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk
 from tico_llm.tools.base import ToolResult, ToolSpec, namespaced
-from tico_llm.tools.devdocs import docset_matches, is_devdocs_source
+from tico_llm.tools.devdocs import DEVDOCS_PREFIX, docset_matches, is_devdocs_source
 
 Handler = Callable[[dict[str, Any]], Awaitable[ToolResult]]
 
@@ -29,6 +30,7 @@ async def _retrieve_filtered(
     top_k: int,
     keep: Callable[[str], bool],
     pool: int | None = None,
+    source_prefix: str | None = None,
 ) -> list[RetrievedChunk]:
     """Retrieve, then keep only chunks whose source passes ``keep``.
 
@@ -36,7 +38,13 @@ async def _retrieve_filtered(
     before filtering) must be large when ``keep`` is selective: with many
     docsets indexed, the right page can sit well below the top 20 overall.
     """
-    hits = await rag.retrieve(query, top_k=pool or max(top_k * 4, top_k))
+    kwargs: dict[str, Any] = {"top_k": pool or max(top_k * 4, top_k)}
+    if (
+        source_prefix is not None
+        and "source_prefix" in inspect.signature(rag.retrieve).parameters
+    ):
+        kwargs["source_prefix"] = source_prefix
+    hits = await rag.retrieve(query, **kwargs)
     return [h for h in hits if keep(h.source)][:top_k]
 
 
@@ -71,6 +79,8 @@ def _doc_terms(query: str) -> list[str]:
 #: chances that the right page is among them.
 _DOC_RESULTS = 8
 _DOC_EXCERPT_CHARS = 500
+_DOC_TOP_PAGE_CHARS = 2500
+_DOC_TOP_FULL_COUNT = 2
 
 
 def _excerpt(content: str, terms: list[str], width: int = _DOC_EXCERPT_CHARS) -> str:
@@ -98,23 +108,44 @@ def _excerpt(content: str, terms: list[str], width: int = _DOC_EXCERPT_CHARS) ->
     return ("…" if start > 0 else "") + piece.strip() + ("…" if end < len(text) else "")
 
 
-def _rank_doc_pages(hits: list[RetrievedChunk], terms: list[str]) -> list[RetrievedChunk]:
-    """One hit per page, pages whose name contains the query terms first.
+def _rank_doc_pages(
+    hits: list[RetrievedChunk], terms: list[str], query: str = ""
+) -> list[RetrievedChunk]:
+    """One hit per page, pages whose name best matches the query first.
 
     BM25 sees only a page's text, so a page *about* ``DataFrame.join`` can lose
-    to one that merely repeats the word. The page name is a strong signal in
-    API docs; ties keep the retriever's order.
+    to one that merely repeats the word. Exact symbol matches come first, then
+    higher term overlap in the title, with shorter titles breaking ties (so
+    ``numpy.reshape`` beats ``numpy.ndarray.reshape``).
     """
     best: dict[str, RetrievedChunk] = {}
     for hit in hits:
         best.setdefault(hit.source, hit)
     pages = list(best.values())
+    norm_query = query.strip().lower()
 
-    def title_overlap(hit: RetrievedChunk) -> int:
-        words = set(_WORD.findall(hit.title.lower()))
-        return sum(1 for t in terms if t in words)
+    def title_key(hit: RetrievedChunk) -> tuple[int, int, int]:
+        title_lower = hit.title.strip().lower()
+        tail = re.split(r"[:/#]\s*", title_lower)[-1]
+        exact = 1 if norm_query and (tail == norm_query or tail.endswith(f".{norm_query}")) else 0
+        words = set(_WORD.findall(title_lower))
+        overlap = sum(1 for t in terms if t in words)
+        return (-exact, -overlap, len(words))
 
-    return sorted(pages, key=lambda h: -title_overlap(h))
+    return sorted(pages, key=title_key)
+
+
+def _page_body(rag: LocalRAGEngine, hit: RetrievedChunk, terms: list[str], full: bool) -> str:
+    """Return full page text (bounded) for top hits, or a focused excerpt."""
+    if not full:
+        return _excerpt(hit.content, terms)
+    chunks = rag.storage.get_document_chunks(hit.source)
+    text = "\n".join(chunks).strip() if chunks else hit.content.strip()
+    if len(text) <= _DOC_TOP_PAGE_CHARS:
+        return text
+    cut = text[:_DOC_TOP_PAGE_CHARS].rfind(" ")
+    end = cut if cut > _DOC_TOP_PAGE_CHARS // 2 else _DOC_TOP_PAGE_CHARS
+    return text[:end].strip() + "…"
 
 
 @dataclass
@@ -215,10 +246,16 @@ def _search_docs_tool(rag: LocalRAGEngine) -> NativeTool:
             return docset is None or docset_matches(source, docset)
 
         terms = _doc_terms(query)
+        source_prefix = f"{DEVDOCS_PREFIX}{docset}" if docset else DEVDOCS_PREFIX
         candidates = await _retrieve_filtered(
-            rag, " ".join(terms) or query, top_k=40, keep=keep, pool=100
+            rag,
+            " ".join(terms) or query,
+            top_k=40,
+            keep=keep,
+            pool=100,
+            source_prefix=source_prefix,
         )
-        hits = _rank_doc_pages(candidates, terms)[:_DOC_RESULTS]
+        hits = _rank_doc_pages(candidates, terms, query=query)[:_DOC_RESULTS]
         if not hits:
             scope = f" for docset {docset!r}" if docset else ""
             return ToolResult(
@@ -228,7 +265,7 @@ def _search_docs_tool(rag: LocalRAGEngine) -> NativeTool:
                 )
             )
         blocks = [
-            f"[{i}] {h.title}\n{_excerpt(h.content, terms)}"
+            f"[{i}] {h.title}\n{_page_body(rag, h, terms, full=i <= _DOC_TOP_FULL_COUNT)}"
             for i, h in enumerate(hits, start=1)
         ]
         return ToolResult(content="\n\n---\n\n".join(blocks))
@@ -237,19 +274,25 @@ def _search_docs_tool(rag: LocalRAGEngine) -> NativeTool:
         name="search_docs",
         description=(
             "Search offline language/framework documentation (DevDocs) for an API, "
-            "function, or concept."
+            "function, or concept. Always use English technical terms in 'query' "
+            "and set 'docset' whenever the user names a library."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "The symbol or topic."},
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Symbol or concise English technical keywords "
+                        "(e.g. 'KMeans clustering fit' or 'numpy.reshape')."
+                    ),
+                },
                 "docset": {
                     "type": "string",
                     "description": (
-                        "Optional: restrict to one library's docs, by name without "
-                        "version, e.g. 'pandas', 'numpy', 'pytorch', 'scikit_learn', "
-                        "'react', 'typescript'. Omit it when unsure which library "
-                        "the answer lives in."
+                        "Library name without version, e.g. 'pandas', 'numpy', "
+                        "'pytorch', 'scikit_learn', 'react', 'typescript'. "
+                        "Provide it whenever the library is known; omit only when unsure."
                     ),
                 },
             },

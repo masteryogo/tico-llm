@@ -226,3 +226,58 @@ def test_download_db_json_writes_file_via_opener(tmp_path: Path) -> None:
     assert captured["url"] == "https://documents.devdocs.io/rust/db.json"
     assert dest.read_bytes() == b'{"page": "<p>hi</p>"}'
     assert written == len(b'{"page": "<p>hi</p>"}')
+
+
+async def test_search_docs_prefers_exact_symbol_over_method(tmp_path: Path) -> None:
+    rag = _rag(tmp_path)
+    await index_docset(
+        rag,
+        "numpy~2.4",
+        {
+            "reference/generated/numpy.ndarray.reshape": (
+                "<p>ndarray.reshape method. "
+                "Similar to numpy.reshape numpy.reshape numpy.reshape.</p>"
+            ),
+            "reference/generated/numpy.reshape": (
+                "<p>numpy.reshape(a, shape, order='C') gives a new shape to an array.</p>"
+            ),
+        },
+    )
+    provider = build_native_provider(rag)
+    res = await provider.call_tool(
+        _spec("search_docs"), {"query": "numpy.reshape", "docset": "numpy"}
+    )
+    first_block = res.content.split("\n\n---\n\n")[0]
+    assert first_block.startswith("[1] numpy~2.4: reference/generated/numpy.reshape\n")
+
+
+async def test_search_docs_returns_full_page_past_500_chars(tmp_path: Path) -> None:
+    rag = _rag(tmp_path)
+    long_params = (
+        "numpy.reshape(a, shape, order='C') "
+        "Parameters: a : array_like. " + ("detail about shape and order. " * 25)
+    )
+    body = f"<p>{long_params}</p><p>Returns: reshaped_array : ndarray</p>"
+    await index_docset(rag, "numpy~2.4", {"reference/generated/numpy.reshape": body})
+    provider = build_native_provider(rag)
+    res = await provider.call_tool(
+        _spec("search_docs"), {"query": "numpy.reshape", "docset": "numpy"}
+    )
+    assert "Parameters:" in res.content
+    assert "reshaped_array : ndarray" in res.content
+
+
+async def test_search_fts_filters_by_source_prefix_before_limit(tmp_path: Path) -> None:
+    rag = _rag(tmp_path)
+    await index_docset(
+        rag,
+        "other~1",
+        {
+            "a": "<p>reshape reshape reshape reshape</p>",
+            "b": "<p>reshape reshape reshape</p>",
+        },
+    )
+    await index_docset(rag, "numpy~2.4", {"reshape": "<p>reshape array</p>"})
+    hits = rag.storage.search_fts("reshape", top_k=2, source_prefix="devdocs:numpy")
+    assert len(hits) == 1
+    assert hits[0].source.startswith("devdocs:numpy~2.4:")

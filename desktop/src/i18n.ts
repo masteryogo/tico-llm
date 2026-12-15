@@ -85,6 +85,10 @@ export interface UiCopy {
     confirmIrreversible: string;
     confirmDelete: string;
     confirmCancel: string;
+    deleteAllAria: string;
+    deleteAllTitle: string;
+    confirmDeleteAllTitle: string;
+    confirmDeleteAllBody: (n: number) => string;
   };
   meter: {
     ariaLabel: string;
@@ -180,6 +184,13 @@ export interface UiCopy {
     //: Says the size BEFORE the click, because choosing a model that is not
     //: on disk starts the download rather than offering it.
     willDownload: (gb: string) => string;
+    loadingTitle: string;
+    loadingDownloading: (model: string) => string;
+    loadingMemory: (model: string) => string;
+    loadingHint: string;
+    noToolsTitle: string;
+    noToolsBody: (model: string) => string;
+    noToolsOk: string;
   };
   errors: {
     daemonOffline: (url: string) => string;
@@ -396,6 +407,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       confirmIrreversible: "Esta ação não pode ser desfeita.",
       confirmDelete: "Excluir",
       confirmCancel: "Cancelar",
+      deleteAllAria: "Apagar todas as conversas",
+      deleteAllTitle: "Apagar todas",
+      confirmDeleteAllTitle: "Apagar todas as conversas?",
+      confirmDeleteAllBody: (n) =>
+        n === 1
+          ? "1 conversa será removida do histórico."
+          : `Todas as ${n} conversas serão removidas do histórico.`,
     },
     meter: {
       ariaLabel: "Medidor de memória anti-swap",
@@ -513,6 +531,15 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       heading: "Modelos locais",
       onDisk: (gb) => `${gb} GB em disco`,
       willDownload: (gb) => `baixar ${gb} GB`,
+      loadingTitle: "Carregando modelo",
+      loadingDownloading: (model) => `Baixando ${model}...`,
+      loadingMemory: (model) => `Carregando ${model} na memória...`,
+      loadingHint:
+        "Isso pode levar alguns instantes dependendo do tamanho do modelo e da memória disponível.",
+      noToolsTitle: "Modelo sem suporte a ferramentas",
+      noToolsBody: (model) =>
+        `O modelo ${model} não declara suporte a ferramentas (tools) no template de chat. Ele responderá apenas com o que já sabe, sem ler arquivos ou executar comandos.`,
+      noToolsOk: "Entendi",
     },
     errors: {
       daemonOffline: (url) =>
@@ -545,7 +572,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     },
     chat: {
       fallback429: "Contingência após limite 429",
-      waitingFirstToken: "Aguardando primeiro token...",
+      waitingFirstToken: "Aguardando resposta do Tico.",
       codeFallback: "código",
       copy: "Copiar",
       copied: "Copiado",
@@ -761,6 +788,13 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       confirmIrreversible: "This cannot be undone.",
       confirmDelete: "Delete",
       confirmCancel: "Cancel",
+      deleteAllAria: "Delete all conversations",
+      deleteAllTitle: "Delete all",
+      confirmDeleteAllTitle: "Delete all conversations?",
+      confirmDeleteAllBody: (n) =>
+        n === 1
+          ? "1 conversation will be removed from history."
+          : `All ${n} conversations will be removed from history.`,
     },
     meter: {
       ariaLabel: "Swap-safe memory gauge",
@@ -878,6 +912,15 @@ export const MESSAGES: Record<Locale, UiCopy> = {
       heading: "Local models",
       onDisk: (gb) => `${gb} GB on disk`,
       willDownload: (gb) => `download ${gb} GB`,
+      loadingTitle: "Loading model",
+      loadingDownloading: (model) => `Downloading ${model}...`,
+      loadingMemory: (model) => `Loading ${model} into memory...`,
+      loadingHint:
+        "This may take a moment depending on model size and available memory.",
+      noToolsTitle: "Model does not support tools",
+      noToolsBody: (model) =>
+        `${model} does not declare tool support in its chat template. It will answer from memory only, without reading files or running commands.`,
+      noToolsOk: "Got it",
     },
     errors: {
       daemonOffline: (url) =>
@@ -908,7 +951,7 @@ export const MESSAGES: Record<Locale, UiCopy> = {
     },
     chat: {
       fallback429: "Fallback after 429 limit",
-      waitingFirstToken: "Waiting for first token...",
+      waitingFirstToken: "Waiting for Tico's response.",
       codeFallback: "code",
       copy: "Copy",
       copied: "Copied",

@@ -1002,6 +1002,11 @@ def create_app(
         conv = ctx.storage.get_conversation(conversation_id)
         return conv.model_dump() if conv else {"id": conversation_id, "title": req.title}
 
+    @app.delete("/api/conversations")
+    async def delete_all_conversations() -> dict[str, Any]:
+        deleted = ctx.storage.delete_all_conversations()
+        return {"deleted": deleted}
+
     @app.delete("/api/conversations/{conversation_id}")
     async def delete_conversation(conversation_id: str) -> dict[str, Any]:
         if not ctx.storage.delete_conversation(conversation_id):

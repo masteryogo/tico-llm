@@ -72,7 +72,12 @@ export function MessageTurn({
   holding,
 }: MessageTurnProps) {
   if (message.role === "user") {
-    return <div className="turn-user">{message.content}</div>;
+    return (
+      <div className="turn-user">
+        <div className="turn-user-bubble">{message.content}</div>
+        <MessageActions copy={copy} content={message.content} />
+      </div>
+    );
   }
 
   return (

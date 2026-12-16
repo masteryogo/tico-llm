@@ -18,7 +18,8 @@ você deixar.
 | --- | --- | --- |
 | **[Guia do usuário](docs/guia-do-usuario.md)** ([EN](docs/user-guide.md)) | Usuários finais | Instalação, modos de roteamento, app desktop, RAG, arquivos locais, solução de problemas |
 | **[Referência técnica](docs/referencia.md)** ([EN](docs/reference.md)) | Integradores e devs | API HTTP, headers, códigos de erro, flags da CLI, variáveis de ambiente |
-| **[Arquitetura](docs/arquitetura.md)** ([EN](docs/architecture.md)) | Contribuidores | Formato do sistema, decisões de projeto, convenções, processo de release |
+| **[Arquitetura](docs/arquitetura.md)** ([EN](docs/architecture.md)) | Contribuidores | Formato do sistema, harness de raciocínio e agentes, decisões de projeto, convenções, processo de release |
+| **[Pesquisa de APIs Frontier](docs/research/frontier-apis/README.md)** | Contribuidores e pesquisadores | Referência externa sobre OpenAI, Anthropic, Gemini e Qwen que guiou o harness local do Tico |
 | **[Contribuindo](CONTRIBUTING.md)** | Contribuidores | Ambiente dev, testes, toolchains Rust no Windows, i18n, adição de modelos |
 | **[Segurança](SECURITY.md)** | Operadores e pesquisadores | Fronteiras de confiança, hardening, reporte de vulnerabilidades |
 
@@ -259,6 +260,8 @@ por variáveis de ambiente:
 | `TICO_RAG_ROOTS` | Raízes autorizadas de ingestão, separadas pelo separador do SO |
 | `TICO_LLAMA_BIN` | Usa o seu próprio build do `llama-server` |
 | `TICO_LANG` | Idioma da CLI: `en` ou `pt-BR` (padrão: locale do sistema) |
+| `TICO_REASONING_EFFORT` | Esforço padrão de raciocínio: `none`, `low`, `medium` (padrão) ou `high` |
+| `TICO_AUTO_COMPACT_CONTEXT` | Compacta automaticamente saídas antigas de ferramentas/turnos antes de estourar `ctx_size` (padrão: `true`) |
 | `GROQ_API_KEY` | Contingência gratuita na nuvem (Groq) |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Contingência gratuita na nuvem (Google Gemini) |
 | `OPENROUTER_API_KEY` | Contingência gratuita na nuvem (OpenRouter `:free`) |

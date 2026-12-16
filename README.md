@@ -17,7 +17,8 @@ and falls back to free cloud tiers only when you let it.
 | --- | --- | --- |
 | **[User Guide](docs/user-guide.md)** ([PT-BR](docs/guia-do-usuario.md)) | End users | Installing, routing modes, desktop app, RAG, data directory, troubleshooting |
 | **[Technical Reference](docs/reference.md)** ([PT-BR](docs/referencia.md)) | Integrators & devs | HTTP API, headers, error codes, CLI flags, environment variables |
-| **[Architecture](docs/architecture.md)** ([PT-BR](docs/arquitetura.md)) | Contributors | System shape, design decisions, conventions, release process |
+| **[Architecture](docs/architecture.md)** ([PT-BR](docs/arquitetura.md)) | Contributors | System shape, reasoning & agentic harness, design decisions, conventions, release process |
+| **[Frontier APIs Research](docs/research/frontier-apis/README.md)** | Contributors & researchers | External reference study of OpenAI, Anthropic, Gemini and Qwen patterns that informed Tico's local harness |
 | **[Contributing](CONTRIBUTING.md)** | Contributors | Dev setup, tests, Windows Rust toolchains, i18n, adding models |
 | **[Security](SECURITY.md)** | Operators & researchers | Trust boundaries, hardening, vulnerability reporting |
 
@@ -254,6 +255,8 @@ variables:
 | `TICO_RAG_ROOTS` | Allow-listed ingestion roots, OS path-separated |
 | `TICO_LLAMA_BIN` | Use your own `llama-server` build |
 | `TICO_LANG` | CLI language: `en` or `pt-BR` (default: system locale) |
+| `TICO_REASONING_EFFORT` | Default thinking effort: `none`, `low`, `medium` (default), or `high` |
+| `TICO_AUTO_COMPACT_CONTEXT` | Auto-compact old tool outputs/turns before overflowing `ctx_size` (default: `true`) |
 | `GROQ_API_KEY` | Free cloud fallback (Groq) |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Free cloud fallback (Google Gemini) |
 | `OPENROUTER_API_KEY` | Free cloud fallback (OpenRouter `:free`) |

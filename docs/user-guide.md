@@ -293,11 +293,29 @@ once:
 pip install 'tico-llm[tools]'
 ```
 
-Reading and listing files is part of that native set — **no Node, no external
-server, and no extra above**. Just authorize a folder (`tool_fs_roots`): from
-then on the model can open and list files **inside it**, and only it. With no
-folder authorized, there is no file access at all. The extra is only needed for
-MCP servers (Filesystem, Git, …).
+Reading, listing, finding files by name (`find_file`), and searching symbols or
+text inside code files (`search_text`, ranking source definitions ahead of tests
+and docs) are all part of that native set — **no Node, no external server, and
+no extra above**. Just authorize a folder (`tool_fs_roots`): from then on the
+model can inspect files **inside it**, and only it. With no folder authorized,
+there is no file access at all. The extra is only needed for MCP servers
+(Filesystem, Git, …).
+
+### Hybrid thinking models (Qwen 3) and collapsed reasoning
+
+The catalog includes **Qwen 3 Hybrid Thinking** models (`qwen3-4b-q4` for 8 GB
+RAM / 4–6 GB VRAM, and `qwen3-8b-q4` for 16 GB RAM / 8 GB VRAM). When a model
+thinks before answering:
+
+- Tico separates `<think>...</think>` / `reasoning_content` from the final reply
+  and shows it **collapsed and dimmed** (`▸ Raciocínio (N chars)`) above the
+  answer in the desktop app, TUI and CLI — click to expand it in the desktop app.
+- Thinking volume is bounded automatically via `reasoning_effort` (`none`,
+  `low`, `medium`, `high`) and stripped from previous loop turns so it does not
+  crowd out your local context window.
+- During long multi-step tool sessions, Tico automatically compacts older tool
+  outputs before overflowing `ctx_size` while keeping the `llama-server`
+  KV-cache prefix warm.
 
 ### Offline language documentation (DevDocs)
 

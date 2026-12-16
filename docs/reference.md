@@ -91,6 +91,9 @@ and optional Tico extensions:
 | `use_tools` | `bool` | `false` | Run the server-side agentic tool loop (requires `tools_enabled` in config) |
 | `interactive` | `bool` | `false` | Streaming only: emit an approval event for `ask` verdicts instead of denying headlessly |
 | `language` | `str` | `null` | Locale tag of the calling UI (`pt-BR`, `en`). Declares the answer's language instead of leaving the model to infer it |
+| `reasoning_effort` | `"none" \| "low" \| "medium" \| "high" \| null` | `null` | Per-request reasoning effort override (defaults to `reasoning_effort` in config). Controls thinking budget and `chat_template_kwargs.enable_thinking` on hybrid models (e.g. Qwen3) |
+| `thinking_budget` | `int \| null` (`>= 0`) | `null` | Explicit thinking token ceiling for the streaming budget guard (`0` disables the cap) |
+| `auto_compact` | `bool \| null` | `null` | Per-request override for automatic KV-cache-safe context compaction (`auto_compact_context` in config) |
 
 Example with `curl`:
 
@@ -121,7 +124,12 @@ clients can inspect routing without parsing custom JSON fields:
 In addition, Tico attaches a `tico` object (containing `provider`, `model`,
 `mode`, `fallback_used`, `attempts`, `latency_ms`) — and `rag_sources` when RAG
 matched documents — to the JSON response body (or to the first SSE `data:`
-chunk when `stream: true`).
+chunk when `stream: true`). When the model emits `<think>...</think>` blocks or
+native `reasoning_content`, Tico separates them into `delta.reasoning_content`
+(streaming) or `message.reasoning_content` (non-streaming) while keeping
+`content` clean. When context compaction triggers, Tico attaches `tico_context`
+(JSON body or dedicated SSE `data:` event) with `before_tokens`,
+`after_tokens`, `folded_tool_results`, `dropped_turns`, and `ctx_size`.
 
 ### Tool use (MCP host)
 
@@ -135,9 +143,11 @@ Tools come from two sources:
 
 - **Native** (`tico` provider): `rag_search` (your ingested documents) and
   `search_docs` (offline DevDocs, indexed via `tico tools index-docs`). When
-  `tool_fs_roots` is set, three more appear — `read_file`, `list_directory` and
-  `find_file` (locate a file by name, so the model never has to spell out a long
-  path) — each confined to those roots. With no roots they are absent: no
+  `tool_fs_roots` is set, four file tools appear — `read_file`,
+  `list_directory`, `find_file` (locate a file by name) and `search_text`
+  (read-only grep inside workspace files, ranking source definitions ahead of
+  `tests/` and `docs/`) — each confined to those roots. With no roots they are
+  absent: no
   filesystem access at all, the safe default. These need no Node or external server.
 - **MCP servers** you list in `mcp_servers`; each is launched over stdio and its
   tools are namespaced `<server>-<tool>`.
@@ -265,6 +275,8 @@ a `TICO_`-prefixed variable (for example, `TICO_PORT=8080`).
 | `TICO_AUTH_TOKEN` | — | Daemon bearer token (overrides `~/.tico/daemon_token`) |
 | `TICO_RAG_ROOTS` | `null` | OS path-separated allow-list for `POST /api/rag/ingest/path` when exposed |
 | `TICO_LANG` | system locale | UI language: `en` or `pt-BR` |
+| `TICO_REASONING_EFFORT` | `medium` | Default reasoning effort (`none`, `low`, `medium`, `high`) |
+| `TICO_AUTO_COMPACT_CONTEXT` | `true` | Enable automatic KV-cache-safe context compaction |
 | `GROQ_API_KEY` | — | Free cloud API key for Groq |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | — | Free cloud API key for Google Gemini |
 | `OPENROUTER_API_KEY` | — | Free cloud API key for OpenRouter `:free` |
@@ -288,3 +300,5 @@ a `TICO_`-prefixed variable (for example, `TICO_PORT=8080`).
 | `tool_overrides` | `{}` | Per-tool or glob → `"allow"`/`"ask"`/`"deny"`; where pre-authorisation lives |
 | `tool_fs_roots` | `null` | OS path-separated roots confining every file tool (reads included) |
 | `tool_max_iterations` | `6` | Max model↔tool round-trips before a text-only answer is forced |
+| `reasoning_effort` | `"medium"` | Default reasoning effort (`"none"`, `"low"`, `"medium"`, `"high"`) |
+| `auto_compact_context` | `true` | Automatically compact old tool outputs and turns before overflowing local `ctx_size` |

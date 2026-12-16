@@ -297,11 +297,29 @@ Instale o extra uma vez:
 pip install 'tico-llm[tools]'
 ```
 
-Ler e listar arquivos já vem no conjunto nativo — **sem Node, sem servidor
+Ler, listar, localizar arquivos pelo nome (`find_file`) e buscar símbolos ou
+trechos dentro do código (`search_text`, ranqueando definições no código-fonte
+antes de testes e docs) já vêm no conjunto nativo — **sem Node, sem servidor
 externo e sem o extra acima**. Basta autorizar uma pasta (`tool_fs_roots`): a
-partir daí o modelo pode abrir e listar arquivos **dentro dela**, e só dela. Sem
+partir daí o modelo pode inspecionar arquivos **dentro dela**, e só dela. Sem
 pasta autorizada, não há acesso a arquivo nenhum. O extra só é preciso para os
 servidores MCP (Filesystem, Git, …).
+
+### Modelos com raciocínio híbrido (Qwen 3) e bloco colapsável
+
+O catálogo inclui os modelos **Qwen 3 Hybrid Thinking** (`qwen3-4b-q4` para
+8 GB RAM / 4–6 GB VRAM e `qwen3-8b-q4` para 16 GB RAM / 8 GB VRAM). Quando o
+modelo pensa antes de responder:
+
+- O Tico separa `<think>...</think>` / `reasoning_content` da resposta final e
+  exibe o raciocínio **colapsado e discreto** (`▸ Raciocínio (N chars)`) acima
+  da resposta no app desktop, TUI e CLI — no desktop, basta clicar para expandir.
+- O volume de raciocínio é controlado automaticamente por `reasoning_effort`
+  (`none`, `low`, `medium`, `high`) e removido do histórico entre turnos do loop
+  para não desperdiçar a janela de contexto local.
+- Em sessões longas com ferramentas, o Tico compacta automaticamente saídas
+  antigas antes de estourar o `ctx_size`, mantendo o prefixo de KV-cache do
+  `llama-server` aquecido.
 
 ### Documentação offline de linguagens (DevDocs)
 

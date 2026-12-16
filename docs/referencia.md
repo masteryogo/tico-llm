@@ -91,6 +91,9 @@ motor) e extensões opcionais do Tico:
 | `use_tools` | `bool` | `false` | Roda o laço de ferramentas no servidor (exige `tools_enabled` na config) |
 | `interactive` | `bool` | `false` | Só em streaming: emite evento de aprovação para vereditos `ask` em vez de negar headless |
 | `language` | `str` | `null` | Locale de quem chama (`pt-BR`, `en`). Declara a língua da resposta em vez de deixar o modelo deduzir |
+| `reasoning_effort` | `"none" \| "low" \| "medium" \| "high" \| null` | `null` | Sobrescreve o esforço de raciocínio nesta requisição (padrão em `reasoning_effort` da config). Controla o orçamento de pensamento e `chat_template_kwargs.enable_thinking` em modelos híbridos (ex.: Qwen3) |
+| `thinking_budget` | `int \| null` (`>= 0`) | `null` | Teto explícito de tokens de raciocínio para o guarda de orçamento em streaming (`0` desativa o limite) |
+| `auto_compact` | `bool \| null` | `null` | Sobrescreve a compactação automática de contexto preservando KV-cache (`auto_compact_context` na config) |
 
 Exemplo com `curl`:
 
@@ -122,7 +125,12 @@ JSON:
 Além disso, o Tico inclui um objeto `tico` (com `provider`, `model`, `mode`,
 `fallback_used`, `attempts`, `latency_ms`) — e `rag_sources` quando o RAG
 encontrou trechos — no corpo JSON da resposta (ou no primeiro chunk SSE `data:`
-quando `stream: true`).
+quando `stream: true`). Quando o modelo emite blocos `<think>...</think>` ou
+`reasoning_content` nativo, o Tico os separa em `delta.reasoning_content`
+(streaming) ou `message.reasoning_content` (síncrono), mantendo `content`
+limpo. Quando a compactação de contexto é acionada, o Tico envia `tico_context`
+(no corpo JSON ou como evento SSE `data:` próprio) com `before_tokens`,
+`after_tokens`, `folded_tool_results`, `dropped_turns` e `ctx_size`.
 
 ### Uso de ferramentas (host MCP)
 
@@ -136,8 +144,11 @@ As ferramentas vêm de duas fontes:
 
 - **Nativas** (provedor `tico`): `rag_search` (seus documentos) e `search_docs`
   (docs offline do DevDocs, indexados com `tico tools index-docs`). Quando
-  `tool_fs_roots` está definido, surgem mais três — `read_file`, `list_directory`
-  e `find_file` (acha um arquivo pelo nome, para o modelo nunca precisar soletrar
+  `tool_fs_roots` está definido, surgem quatro ferramentas de arquivo —
+  `read_file`, `list_directory`, `find_file` (acha um arquivo pelo nome) e
+  `search_text` (grep somente leitura no workspace, ranqueando definições de
+  código antes de `tests/` e `docs/`) — cada uma confinada a essas raízes. Sem
+  raízes elas não aparecem: sem
   um caminho longo) — cada uma confinada a essas raízes. Sem raízes elas não
   existem: nenhum acesso ao sistema de arquivos, o padrão seguro. Não precisam de
   Node nem de servidor externo.
@@ -267,6 +278,8 @@ variáveis de ambiente (ou arquivo `.env` local). Qualquer campo de
 | `TICO_AUTH_TOKEN` | — | Token Bearer do daemon (prevalece sobre `~/.tico/daemon_token`) |
 | `TICO_RAG_ROOTS` | `null` | Lista de raízes autorizadas (separador do SO) para `POST /api/rag/ingest/path` quando exposto |
 | `TICO_LANG` | locale do sistema | Idioma da interface: `en` ou `pt-BR` |
+| `TICO_REASONING_EFFORT` | `medium` | Esforço padrão de raciocínio (`none`, `low`, `medium`, `high`) |
+| `TICO_AUTO_COMPACT_CONTEXT` | `true` | Ativa a compactação automática de contexto preservando KV-cache |
 | `GROQ_API_KEY` | — | Chave gratuita da Groq |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | — | Chave gratuita do Google Gemini |
 | `OPENROUTER_API_KEY` | — | Chave gratuita do OpenRouter `:free` |
@@ -290,3 +303,5 @@ variáveis de ambiente (ou arquivo `.env` local). Qualquer campo de
 | `tool_overrides` | `{}` | Por ferramenta ou glob → `"allow"`/`"ask"`/`"deny"`; onde mora a pré-autorização |
 | `tool_fs_roots` | `null` | Raízes (separadas por `os.pathsep`) que confinam todo tool de arquivo, leitura inclusa |
 | `tool_max_iterations` | `6` | Máximo de idas e voltas modelo↔ferramenta antes de forçar resposta em texto |
+| `reasoning_effort` | `"medium"` | Esforço padrão de raciocínio (`"none"`, `"low"`, `"medium"`, `"high"`) |
+| `auto_compact_context` | `true` | Compacta automaticamente saídas antigas de ferramentas e turnos antes de estourar o `ctx_size` local |

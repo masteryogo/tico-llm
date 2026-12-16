@@ -68,7 +68,9 @@ bug in the daemon's API, not a missing port.
 | `locale.py` | Active language resolution (`TICO_LANG` → system locale). |
 | `hardware.py` | Cross-platform RAM / CPU / GPU detection. The input to every sizing decision. |
 | `catalog.py` | Curated GGUF catalog plus the swap-safe runtime planner (1B to 32B+). |
-| `local_runtime.py` | Downloads, verifies and supervises the native `llama-server`. |
+| `local_runtime.py` | Downloads, verifies and supervises the native `llama-server` (plus `/tokenize` and `active_ctx_size`). |
+| `reasoning.py` | Reasoning effort / thinking budget control, hybrid-thinking payload flags, `<think>` stream parser and budget guard. |
+| `context.py` | Context budget manager: dynamic head+tail tool truncation and two-stage KV-cache-safe compaction. |
 | `router.py` | The hybrid router: `local`, `auto`, `cloud_free`, with `429` rotation and local fallback. |
 | `providers.py` | The three free cloud tiers behind one OpenAI-shaped interface. |
 | `server.py` | FastAPI app and the whole HTTP surface. |
@@ -79,6 +81,16 @@ bug in the daemon's API, not a missing port.
 | `auth.py` | Bearer tokens, required only once the daemon leaves loopback. |
 | `fsguard.py` | Confinement for endpoints that take caller-supplied paths. |
 | `winjob.py` | Windows Job Objects, so a crash cannot orphan `llama-server`. |
+
+### `tico_llm/tools` — local agentic loop and MCP host
+
+`loop.py` drives the model ↔ tool loop with schema-aware self-correction,
+duplicate-call anti-loop protection, `<think>` stripping between turns, and
+automatic context compaction. `native.py` provides built-in read-only tools
+(`rag_search`, `search_docs`, plus `read_file`, `list_directory`, `find_file`
+and ranked `search_text` confined to `tool_fs_roots`). `policy.py`,
+`registry.py`, `git.py` and `mcp_client.py` enforce per-tool permissions,
+audit logging, read-only Git inspection and external stdio MCP servers.
 
 ### `tico_llm/cli` — the terminal
 
@@ -161,6 +173,34 @@ Tico downloads an executable and multi-gigabyte weights and then runs them.
 
 The third is weaker than the first two and says so. It is not security
 theatre: it converts a silent substitution into a visible one.
+
+### The reasoning & agentic harness is built for small context windows
+
+Small local models (1B–8B on 4–16 GB machines) fail differently from frontier
+cloud models: they run out of `ctx_size` after two verbose tool outputs, trap
+themselves inside runaway `<think>` loops, or repeat the same failing tool call
+until the iteration budget burns out. Tico's harness addresses those failure
+modes directly (informed by the external reference in
+[`docs/research/frontier-apis/`](research/frontier-apis/README.md)):
+
+- **Separated & budgeted reasoning (`core/reasoning.py`)** — `ThinkingStreamParser`
+  splits inline `<think>...</think>` blocks and native `reasoning_content`
+  deltas from visible tokens, caps thinking at a safe fraction (35%) of
+  `ctx_size` via `reasoning_effort` / `thinking_budget`, and strips prior
+  turns' `<think>` blocks from loop history so chain-of-thought never crowds
+  out later turns. Hybrid models like Qwen3 receive
+  `chat_template_kwargs.enable_thinking` automatically.
+- **KV-cache-safe compaction (`core/context.py`)** — `ContextBudgetManager`
+  truncates single tool results preserving head (65%) + tail (35%), folds
+  older `tool_result` outputs first (Stage 1), and only drops oldest atomic
+  `assistant(tool_calls) + tool` turn pairs when still over 75% of `ctx_size`
+  (Stage 2). It **never mutates the leading `system` message**, keeping
+  `llama-server`'s KV-cache prefix warm across iterations.
+- **Guardrailed tool execution (`tools/loop.py`, `tools/native.py`)** — missing
+  required arguments return structured self-correction errors naming expected
+  keys; identical repeated calls are blocked by an anti-loop guard; `search_text`
+  ranks source definitions ahead of `tests/` and `docs/`; and invalid directory
+  lookups hint the configured `tool_fs_roots`.
 
 ### Authentication is conditional, and that is deliberate
 

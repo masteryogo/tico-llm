@@ -68,7 +68,9 @@ não à outra é um defeito na API do daemon, não uma porta faltando.
 | `locale.py` | Resolução do idioma ativo (`TICO_LANG` → locale do sistema). |
 | `hardware.py` | Detecção de RAM / CPU / GPU multiplataforma. A entrada de toda decisão de dimensionamento. |
 | `catalog.py` | Catálogo curado de GGUF e o planejador de execução sem swap (1B a 32B+). |
-| `local_runtime.py` | Baixa, verifica e supervisiona o `llama-server` nativo. |
+| `local_runtime.py` | Baixa, verifica e supervisiona o `llama-server` nativo (além de `/tokenize` e `active_ctx_size`). |
+| `reasoning.py` | Controle de `reasoning_effort`/`thinking_budget`, flags de hybrid thinking, parser incremental de `<think>` e guarda de orçamento. |
+| `context.py` | Gestor de janela de contexto: truncamento dinâmico head+tail de ferramentas e compactação em dois estágios preservando o KV-cache. |
 | `router.py` | O roteador híbrido: `local`, `auto`, `cloud_free`, com rotação em `429` e fallback local. |
 | `providers.py` | As três camadas gratuitas de nuvem sob uma única interface no formato OpenAI. |
 | `server.py` | A aplicação FastAPI e toda a superfície HTTP. |
@@ -79,6 +81,17 @@ não à outra é um defeito na API do daemon, não uma porta faltando.
 | `auth.py` | Tokens bearer, exigidos só quando o daemon sai do loopback. |
 | `fsguard.py` | Confinamento para endpoints que recebem caminhos do chamador. |
 | `winjob.py` | Job Objects do Windows, para que uma queda não deixe o `llama-server` órfão. |
+
+### `tico_llm/tools` — loop agêntico local e host MCP
+
+`loop.py` conduz o loop modelo ↔ ferramentas com autocorreção guiada por schema,
+proteção anti-loop contra chamadas duplicadas, remoção de `<think>` entre turnos
+e compactação automática de contexto. `native.py` fornece as ferramentas nativas
+somente leitura (`rag_search`, `search_docs`, além de `read_file`,
+`list_directory`, `find_file` e `search_text` ranqueado confinados a
+`tool_fs_roots`). `policy.py`, `registry.py`, `git.py` e `mcp_client.py`
+aplicam permissões, auditoria, inspeção Git somente leitura e servidores MCP
+externos via stdio.
 
 ### `tico_llm/cli` — o terminal
 
@@ -162,6 +175,35 @@ O Tico baixa um executável e pesos de vários gigabytes, e então os executa. O
 
 A terceira é mais fraca que as duas primeiras, e diz isso. Não é teatro de
 segurança: ela converte uma substituição silenciosa numa visível.
+
+### O harness de raciocínio e agentes é feito para janelas pequenas
+
+Modelos locais pequenos (1B–8B em máquinas de 4–16 GB) falham de forma diferente
+de modelos frontier na nuvem: estouram `ctx_size` depois de duas saídas longas
+de ferramenta, ficam presos em loops de `<think>` sem fechar ou repetem a mesma
+chamada de ferramenta com erro até gastar todas as iterações. O harness do Tico
+ataca esses modos de falha diretamente (baseado na referência externa em
+[`docs/research/frontier-apis/`](research/frontier-apis/README.md)):
+
+- **Raciocínio separado e com orçamento (`core/reasoning.py`)** — o
+  `ThinkingStreamParser` separa blocos `<think>...</think>` e deltas nativos de
+  `reasoning_content` do texto visível, limita o pensamento a uma fração segura
+  (35%) de `ctx_size` via `reasoning_effort` / `thinking_budget`, e remove
+  blocos `<think>` de turnos anteriores do histórico do loop para não inflar
+  iterações seguintes. Modelos híbridos como Qwen3 recebem
+  `chat_template_kwargs.enable_thinking` automaticamente.
+- **Compactação preservando o KV-cache (`core/context.py`)** — o
+  `ContextBudgetManager` trunca saídas longas preservando início (65%) + fim
+  (35%), dobra `tool_result` antigos primeiro (Estágio 1) e só descarta pares
+  atômicos antigos `assistant(tool_calls) + tool` se o uso ainda passar de 75%
+  do `ctx_size` (Estágio 2). Ele **nunca modifica a mensagem `system` inicial**,
+  mantendo o prefixo do KV-cache do `llama-server` aquecido entre iterações.
+- **Execução de ferramentas com guardrails (`tools/loop.py`, `tools/native.py`)** —
+  argumentos obrigatórios ausentes retornam erro estruturado com as chaves
+  esperadas para autocorreção; chamadas idênticas repetidas são interceptadas
+  pelo detector anti-loop; `search_text` ranqueia definições em código-fonte
+  antes de `tests/` e `docs/`; e erros de diretório informam as pastas raiz em
+  `tool_fs_roots`.
 
 ### A autenticação é condicional, e isso é deliberado
 

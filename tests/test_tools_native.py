@@ -339,3 +339,54 @@ async def test_find_file_caps_what_it_shows(tmp_path) -> None:
     content = (await tool.handler({"name": "notes.md"})).content
     assert content.count("notes.md") <= _FIND_MAX_RESULTS
     assert "more" in content
+
+
+async def test_search_text_finds_symbol_skips_binary_and_respects_under(tmp_path: Path) -> None:
+    proj = tmp_path / "demo"
+    proj.mkdir()
+    (proj / "context.py").write_text(
+        "class ContextBudgetManager:\n    pass\n", encoding="utf-8"
+    )
+    (proj / "binary.bin").write_bytes(b"\x00\x01ContextBudgetManager\x00")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "note.txt").write_text("ContextBudgetManager mentioned here\n", encoding="utf-8")
+
+    reg = ToolRegistry([build_native_provider(FakeRAG([]), [tmp_path])])
+    await reg.load()
+    res = await reg.call("tico-search_text", {"query": "ContextBudgetManager", "under": "demo"})
+    assert not res.is_error
+    assert "context.py:1:" in res.content
+    assert "binary.bin" not in res.content
+    assert "other" not in res.content
+
+
+async def test_list_directory_error_hints_allowed_roots(tmp_path: Path) -> None:
+    reg = ToolRegistry([build_native_provider(FakeRAG([]), [tmp_path])])
+    await reg.load()
+    res = await reg.call("tico-list_directory", {"path": str(tmp_path / "nope")})
+    assert res.is_error
+    assert "Allowed root directories" in res.content
+
+
+async def test_search_text_ranks_source_definition_above_tests_and_docs(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "notes.md").write_text(
+        "Mention of ContextBudgetManager in docs\n", encoding="utf-8"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_ctx.py").write_text(
+        "from pkg.context import ContextBudgetManager\n", encoding="utf-8"
+    )
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "context.py").write_text(
+        "class ContextBudgetManager:\n    pass\n", encoding="utf-8"
+    )
+
+    reg = ToolRegistry([build_native_provider(FakeRAG([]), [tmp_path])])
+    await reg.load()
+    res = await reg.call("tico-search_text", {"query": "ContextBudgetManager"})
+    assert not res.is_error
+    lines = res.content.splitlines()
+    assert len(lines) >= 3
+    assert "pkg" in lines[0] and "context.py:1:" in lines[0]

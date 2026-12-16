@@ -600,6 +600,7 @@ def execute_single_turn(
                     provider = resp.headers.get("X-Tico-Provider", provider)
                     used_model = resp.headers.get("X-Tico-Model", used_model)
                     fallback = resp.headers.get("X-Tico-Fallback") == "true"
+                    thinking_parts: list[str] = []
 
                     work.set(
                         f"Roteando ({state.mode})",
@@ -639,6 +640,15 @@ def execute_single_turn(
                                 live.update(work)
 
                         delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                        thought = delta.get("reasoning_content")
+                        if isinstance(thought, str) and thought:
+                            thinking_parts.append(thought)
+                            if ttft_s is None:
+                                thought_all = "".join(thinking_parts)
+                                preview = thought_all.strip().splitlines()[-1][:60]
+                                subtitle = f"{len(thought_all)} chars {ctx.sym.bullet} {preview}"
+                                work.set("Raciocinando", subtitle)
+                                live.update(work)
                         tok = delta.get("content")
                         if isinstance(tok, str) and tok:
                             if ttft_s is None:
@@ -658,8 +668,19 @@ def execute_single_turn(
         return EXIT_UNAVAILABLE
 
     full_reply = "".join(reply_parts)
+    full_thinking = "".join(thinking_parts).strip() if "thinking_parts" in locals() else ""
 
     done_phases = work.finish()
+    if full_thinking:
+        first_line = next((ln.strip() for ln in full_thinking.splitlines() if ln.strip()), "")
+        snippet = first_line[:90] + ("…" if len(first_line) > 90 else "")
+        ctx.out.print(
+            ctx.flow_block(
+                Text.from_markup(
+                    f"[muted]Raciocinio ({len(full_thinking)} chars): {snippet}[/muted]"
+                )
+            )
+        )
     if done_phases:
         ctx.out.print(
             ctx.flow_block(

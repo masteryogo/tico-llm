@@ -204,6 +204,7 @@ export interface ChatMessage {
   latency_ms?: number | null;
   rag_sources?: RetrievedChunk[];
   tool_steps?: ToolStep[];
+  thinking?: string;
 }
 
 export interface DocumentRecord {
@@ -486,6 +487,8 @@ export async function streamChat(
      * See streamPacing.ts.
      */
     onToken: (token: string) => void;
+    /** Receives thinking/reasoning tokens separated from visible content. */
+    onThinking?: (token: string) => void;
     /** True while a block is being held, so the caller can show a `...`. */
     onHolding?: (holding: boolean) => void;
     /** A tool call happened (streaming tool loop). */
@@ -555,31 +558,51 @@ export async function streamChat(
         if (!line) continue;
         const raw = line.slice(6).trim();
         if (raw === "[DONE]") return;
+        let parsed: Record<string, unknown>;
         try {
-          const parsed = JSON.parse(raw);
-          if (parsed.tico_tool_step) {
-            callbacks.onToolStep?.(parsed.tico_tool_step as ToolStep);
-            continue;
-          }
-          if (parsed.tico_tool_approval) {
-            callbacks.onToolApproval?.(parsed.tico_tool_approval as ToolApproval);
-            continue;
-          }
-          if (parsed.tico || parsed.rag_sources) {
-            callbacks.onMeta({
-              provider: parsed.tico?.provider ?? baseMeta.provider,
-              model: parsed.tico?.model ?? baseMeta.model,
-              fallback_used: parsed.tico?.fallback_used ?? baseMeta.fallback_used,
-              latency_ms: parsed.tico?.latency_ms,
-              rag_sources: parsed.rag_sources,
-            });
-          }
-          const token = parsed.choices?.[0]?.delta?.content;
-          if (typeof token === "string" && token.length > 0) {
-            paint(pacer.feed(token) ?? "");
-          }
+          parsed = JSON.parse(raw) as Record<string, unknown>;
         } catch {
           // Ignore non-JSON keepalive lines
+          continue;
+        }
+        if (parsed.error && typeof parsed.error === "object") {
+          const errObj = parsed.error as { message?: unknown };
+          const msg =
+            typeof errObj.message === "string" && errObj.message.trim()
+              ? errObj.message
+              : "Stream error";
+          throw new Error(msg);
+        }
+        if (parsed.tico_tool_step) {
+          callbacks.onToolStep?.(parsed.tico_tool_step as ToolStep);
+          continue;
+        }
+        if (parsed.tico_tool_approval) {
+          callbacks.onToolApproval?.(parsed.tico_tool_approval as ToolApproval);
+          continue;
+        }
+        const ticoMeta = parsed.tico as Partial<StreamMeta> | undefined;
+        const ragSources = parsed.rag_sources as RetrievedChunk[] | undefined;
+        if (ticoMeta || ragSources) {
+          callbacks.onMeta({
+            provider: ticoMeta?.provider ?? baseMeta.provider,
+            model: ticoMeta?.model ?? baseMeta.model,
+            fallback_used: ticoMeta?.fallback_used ?? baseMeta.fallback_used,
+            latency_ms: ticoMeta?.latency_ms,
+            rag_sources: ragSources,
+          });
+        }
+        const choices = parsed.choices as
+          | Array<{ delta?: { content?: unknown; reasoning_content?: unknown } }>
+          | undefined;
+        const delta = choices?.[0]?.delta;
+        const thought = delta?.reasoning_content;
+        if (typeof thought === "string" && thought.length > 0) {
+          callbacks.onThinking?.(thought);
+        }
+        const token = delta?.content;
+        if (typeof token === "string" && token.length > 0) {
+          paint(pacer.feed(token) ?? "");
         }
       }
     }

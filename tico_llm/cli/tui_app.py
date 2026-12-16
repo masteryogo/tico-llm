@@ -1255,6 +1255,8 @@ class TicoTuiApp(App[int]):
                 used_model = resp.headers.get("X-Tico-Model", used_model)
                 fallback = resp.headers.get("X-Tico-Fallback") == "true"
                 turn_widget.set_engine(provider, used_model, fallback=fallback)
+                thinking_parts: list[str] = []
+                thinking_flushed = False
 
                 async for line in resp.aiter_lines():
                     if not line or not line.startswith("data: "):
@@ -1309,8 +1311,23 @@ class TicoTuiApp(App[int]):
                         continue
 
                     delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                    thought = delta.get("reasoning_content")
+                    if isinstance(thought, str) and thought:
+                        thinking_parts.append(thought)
+                        continue
                     tok = delta.get("content")
                     if isinstance(tok, str) and tok:
+                        if thinking_parts and not thinking_flushed:
+                            thinking_flushed = True
+                            full_thought = "".join(thinking_parts).strip()
+                            first_line = next(
+                                (ln.strip() for ln in full_thought.splitlines() if ln.strip()),
+                                "",
+                            )
+                            snippet = first_line[:90] + ("…" if len(first_line) > 90 else "")
+                            summary = f"> *Raciocínio ({len(full_thought)} chars): {snippet}*\n\n"
+                            async with paint_lock:
+                                await md_stream.write(summary)
                         if ttft_s is None:
                             ttft_s = turn_widget.mark_first_token()
                         collected.append(tok)

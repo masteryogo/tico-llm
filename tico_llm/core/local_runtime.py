@@ -741,6 +741,11 @@ class LocalLlamaRuntime:
         return self._plan.model.id if self._plan else None
 
     @property
+    def active_ctx_size(self) -> int | None:
+        """Context window (tokens) of the currently loaded local model, if ready."""
+        return self._plan.ctx_size if self._plan else None
+
+    @property
     def embed_running(self) -> bool:
         """True while the embedding server holds its weights open."""
         return self._embed_proc is not None and self._embed_proc.returncode is None
@@ -1044,6 +1049,24 @@ class LocalLlamaRuntime:
                 data = resp.json().get("data", [])
                 data.sort(key=lambda item: item.get("index", 0))
                 return [item["embedding"] for item in data]
+        except Exception:
+            return None
+
+    async def tokenize(self, text: str) -> int | None:
+        """Count exact tokens via llama-server ``/tokenize``, or None if unavailable."""
+        if not text:
+            return 0
+        if not self.is_ready:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(
+                    f"{self.base_url}/tokenize",
+                    json={"content": text},
+                )
+                resp.raise_for_status()
+                tokens = resp.json().get("tokens")
+                return len(tokens) if isinstance(tokens, list) else None
         except Exception:
             return None
 

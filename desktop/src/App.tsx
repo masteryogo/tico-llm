@@ -500,6 +500,19 @@ export default function App() {
             });
           },
           onToolApproval: (approval) => setPendingApproval(approval),
+          onThinking: (thought) => {
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                next[next.length - 1] = {
+                  ...last,
+                  thinking: (last.thinking ?? "") + thought,
+                };
+              }
+              return next;
+            });
+          },
           onMeta: (meta) => {
             setMessages((prev) => {
               const next = [...prev];
@@ -805,6 +818,18 @@ export default function App() {
                               );
                             })}
                           </ol>
+                        )}
+                        {m.thinking && m.thinking.trim().length > 0 && (
+                          <details className="thinking-disclosure">
+                            <summary className="thinking-summary">
+                              <span className="thinking-label">
+                                {idx === messages.length - 1 && sending && m.content === ""
+                                  ? `Raciocinando (${m.thinking.length} chars)…`
+                                  : `Raciocínio (${m.thinking.length} chars)`}
+                              </span>
+                            </summary>
+                            <pre className="thinking-body">{m.thinking.trim()}</pre>
+                          </details>
                         )}
                         <MessageTurn
                           copy={copy}

@@ -369,7 +369,11 @@ def _list_directory_tool(roots: list[Path]) -> NativeTool:
         if err is not None or resolved is None:
             return ToolResult(content=err or "unresolved path", is_error=True)
         if not resolved.is_dir():
-            return ToolResult(content=f"Not a directory: {raw}", is_error=True)
+            roots_hint = ", ".join(str(r) for r in roots)
+            return ToolResult(
+                content=f"Not a directory: {raw}. Allowed root directories: {roots_hint}",
+                is_error=True,
+            )
         try:
             entries = sorted(resolved.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
         except OSError as exc:
@@ -455,8 +459,10 @@ def _find_file_tool(roots: list[Path]) -> NativeTool:
                 matches = narrowed
         if not matches:
             where = f" under {hint!r}" if hint else ""
+            roots_hint = ", ".join(r.name for r in roots if r.is_dir())
+            extra = f" Allowed roots: {roots_hint}." if roots_hint else ""
             return ToolResult(
-                content=f"No file matching {name!r}{where} in the allowed directories."
+                content=f"No file matching {name!r}{where} in the allowed directories.{extra}"
             )
 
         matches.sort(key=lambda m: _score_match(m, needle, hint))
@@ -500,15 +506,165 @@ def _find_file_tool(roots: list[Path]) -> NativeTool:
     )
 
 
+_SEARCH_MAX_MATCHES = 25
+_SEARCH_CANDIDATE_CAP = 120
+_SEARCH_MAX_FILE_BYTES = 512 * 1024
+_SEARCH_MAX_LINE_CHARS = 200
+_SEARCH_DEF_PREFIXES = (
+    "class ",
+    "def ",
+    "async def ",
+    "function ",
+    "interface ",
+    "type ",
+    "struct ",
+    "fn ",
+    "export class ",
+    "export function ",
+    "export const ",
+)
+_SEARCH_TEST_DIRS = frozenset({"tests", "test", "__tests__", "spec"})
+_SEARCH_DOC_DIRS = frozenset({"docs", "doc", "documentation"})
+_SEARCH_DOC_EXTS = frozenset({".md", ".txt", ".rst", ".json", ".yaml", ".yml"})
+
+
+def _dir_walk_priority(name: str) -> tuple[int, str]:
+    low = name.lower()
+    if low in _SEARCH_DOC_DIRS:
+        return (2, low)
+    if low in _SEARCH_TEST_DIRS:
+        return (1, low)
+    return (0, low)
+
+
+def _score_search_hit(path: Path, line_text: str, line_no: int) -> tuple[int, int, int, int]:
+    """Rank source definitions ahead of tests and documentation."""
+    parts_lower = [p.lower() for p in path.parts[:-1]]
+    fname_lower = path.name.lower()
+    suffix_lower = path.suffix.lower()
+
+    if any(p in _SEARCH_DOC_DIRS for p in parts_lower) or suffix_lower in _SEARCH_DOC_EXTS:
+        tier = 2
+    elif (
+        any(p in _SEARCH_TEST_DIRS for p in parts_lower)
+        or fname_lower.startswith("test_")
+        or ".test." in fname_lower
+        or ".spec." in fname_lower
+    ):
+        tier = 1
+    else:
+        tier = 0
+
+    stripped = line_text.lstrip()
+    def_rank = 0 if stripped.startswith(_SEARCH_DEF_PREFIXES) else 1
+    return (tier, def_rank, len(path.parts), line_no)
+
+
+def _search_text_tool(roots: list[Path]) -> NativeTool:
+    async def handler(args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return ToolResult(content="search_text needs a 'query'.", is_error=True)
+        hint = str(args.get("under", "")).strip().lower()
+        case_sensitive = bool(args.get("case_sensitive", False))
+
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            pattern = re.compile(query, flags)
+        except re.error:
+            pattern = re.compile(re.escape(query), flags)
+
+        candidates: list[tuple[tuple[int, int, int, int], str]] = []
+        scanned = 0
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = sorted(
+                    (d for d in dirnames if d not in _FIND_SKIP_DIRS),
+                    key=_dir_walk_priority,
+                )
+                dir_path = Path(dirpath)
+                for fn in filenames:
+                    if len(candidates) >= _SEARCH_CANDIDATE_CAP or scanned >= _FIND_SCAN_LIMIT:
+                        break
+                    fpath = dir_path / fn
+                    if hint and not any(hint in part.lower() for part in fpath.parts[:-1]):
+                        continue
+                    try:
+                        if fpath.stat().st_size > _SEARCH_MAX_FILE_BYTES:
+                            continue
+                        raw_bytes = fpath.read_bytes()
+                    except OSError:
+                        continue
+                    scanned += 1
+                    if b"\x00" in raw_bytes[:2048]:
+                        continue
+                    text = raw_bytes.decode("utf-8", errors="ignore")
+                    for line_no, line in enumerate(text.splitlines(), start=1):
+                        if pattern.search(line):
+                            clipped = line.strip()[:_SEARCH_MAX_LINE_CHARS]
+                            score = _score_search_hit(fpath, clipped, line_no)
+                            candidates.append((score, f"{fpath}:{line_no}: {clipped}"))
+                            if len(candidates) >= _SEARCH_CANDIDATE_CAP:
+                                break
+                if len(candidates) >= _SEARCH_CANDIDATE_CAP or scanned >= _FIND_SCAN_LIMIT:
+                    break
+            if len(candidates) >= _SEARCH_CANDIDATE_CAP or scanned >= _FIND_SCAN_LIMIT:
+                break
+
+        if not candidates:
+            where = f" under {hint!r}" if hint else ""
+            roots_hint = ", ".join(r.name for r in roots if r.is_dir())
+            extra = f" Allowed roots: {roots_hint}." if roots_hint else ""
+            return ToolResult(content=f"No matches for {query!r}{where}.{extra}")
+
+        candidates.sort(key=lambda item: item[0])
+        hits = [entry for _, entry in candidates[:_SEARCH_MAX_MATCHES]]
+        out = "\n".join(hits)
+        if len(candidates) > _SEARCH_MAX_MATCHES:
+            out += "\n[... results capped; pass 'under' or a more specific query]"
+        return ToolResult(content=out)
+
+    return NativeTool(
+        name="search_text",
+        description=(
+            "Search for a symbol, class, function name, or text pattern inside files "
+            "of the user's local workspace (grep). Returns matching 'path:line: text' "
+            "entries ranked with source definitions first. Use this for local project "
+            "code; answer general conceptual questions directly from knowledge."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Text or regex pattern to search inside files.",
+                },
+                "under": {
+                    "type": "string",
+                    "description": "Optional project or folder name to narrow the search.",
+                },
+                "case_sensitive": {
+                    "type": "boolean",
+                    "description": "Match exact case (default false).",
+                },
+            },
+            "required": ["query"],
+        },
+        handler=handler,
+    )
+
+
 def build_native_provider(
     rag: LocalRAGEngine, fs_roots: list[Path] | None = None
 ) -> NativeProvider:
     """Build the built-in 'tico' provider.
 
     Always offers ``rag_search`` and ``search_docs``. When ``fs_roots`` is set it
-    also offers ``read_file``, ``list_directory`` and ``find_file``, plus the
-    read-only Git tools, each confined to those roots. With no roots there is no
-    filesystem access at all -- the safe default.
+    also offers ``read_file``, ``list_directory``, ``find_file`` and
+    ``search_text``, plus the read-only Git tools, each confined to those roots.
+    With no roots there is no filesystem access at all -- the safe default.
     """
     # Imported here, not at module scope: the Git tools build on NativeTool and
     # on `resolve_within` from this module, so a top-level import would be a
@@ -521,6 +677,7 @@ def build_native_provider(
         tools.append(_read_file_tool(roots))
         tools.append(_list_directory_tool(roots))
         tools.append(_find_file_tool(roots))
+        tools.append(_search_text_tool(roots))
         # Git needs a work tree on disk, so it lives or dies with the roots
         # exactly as the file tools do.
         tools.extend(build_git_tools(roots))

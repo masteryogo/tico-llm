@@ -15,6 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from tico_llm.core.context import ContextBudgetManager, truncate_tool_output
+from tico_llm.core.reasoning import extract_message_reasoning
 from tico_llm.tools.base import ToolSpec
 from tico_llm.tools.policy import AuditLogger, PolicyDecision, ToolPolicy
 from tico_llm.tools.registry import ToolRegistry
@@ -144,8 +146,8 @@ _ANSWER_NUDGE = (
 #: models tend to paste the raw tool output back -- template tags and all -- when
 #: a prompt like "read file X" leaves them no task beyond reading.
 _TOOL_SYSTEM_GUIDANCE = (
-    "You are a helpful assistant with tools. Use them when they help; when you "
-    "know only a file's name, find_file locates it. Reply in the user's language."
+    "You are a helpful assistant with tools. For local project files use search_text "
+    "or find_file; answer general questions directly. Reply in the user's language."
 )
 
 #: Sent only *after* a tool has run. Everything about how to write the answer
@@ -218,10 +220,61 @@ def _is_blank(response: dict[str, Any]) -> bool:
     )
 
 
-def _truncate(text: str) -> str:
-    if len(text) <= _MAX_TOOL_RESULT_CHARS:
-        return text
-    return text[:_MAX_TOOL_RESULT_CHARS] + "\n...[truncated]"
+def _truncate(text: str, *, ctx_size: int | None = None) -> str:
+    return truncate_tool_output(
+        text,
+        ctx_size=ctx_size,
+        max_chars=None if ctx_size else _MAX_TOOL_RESULT_CHARS,
+    )
+
+
+def _validate_required_arguments(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
+    """Return a structured self-correction error if required schema keys are missing."""
+    schema = spec.input_schema if isinstance(spec.input_schema, dict) else {}
+    required = schema.get("required")
+    if not isinstance(required, list) or not required:
+        return None
+    missing = [key for key in required if key not in arguments or arguments[key] is None]
+    if not missing:
+        return None
+    props = schema.get("properties")
+    expected = sorted(props.keys()) if isinstance(props, dict) else sorted(required)
+    return (
+        f"Error: missing required argument(s) {missing} for tool {spec.name!r}. "
+        f"Expected parameter keys: {expected}. Please retry with valid arguments."
+    )
+
+
+def _sanitize_assistant_for_history(message: dict[str, Any]) -> dict[str, Any]:
+    """Strip chain-of-thought from an assistant turn before storing in loop history."""
+    clean = dict(message)
+    clean.pop("reasoning_content", None)
+    if isinstance(clean.get("content"), str):
+        _, visible = extract_message_reasoning(clean)
+        clean["content"] = visible or None
+    return clean
+
+
+def _normalize_final_response(response: dict[str, Any]) -> dict[str, Any]:
+    """Lift inline ``<think>`` blocks out of ``message.content`` into ``reasoning_content``."""
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return response
+    msg = choices[0].get("message")
+    if not isinstance(msg, dict):
+        return response
+    reasoning, visible = extract_message_reasoning(msg)
+    if not reasoning:
+        return response
+    new_msg = dict(msg)
+    new_msg["reasoning_content"] = reasoning
+    new_msg["content"] = visible
+    new_choices = [dict(choices[0], message=new_msg), *choices[1:]]
+    return {**response, "choices": new_choices}
+
+
+def _call_signature(name: str, arguments: dict[str, Any]) -> str:
+    return f"{name}:{json.dumps(arguments, sort_keys=True, ensure_ascii=False)}"
 
 
 class ToolLoop:
@@ -235,6 +288,11 @@ class ToolLoop:
         approval: ApprovalFn | None = None,
         max_iterations: int = 6,
         language: str | None = None,
+        *,
+        ctx_size: int | None = None,
+        auto_compact: bool = True,
+        max_calls_per_turn: int | None = None,
+        detect_loops: bool = True,
     ) -> None:
         self.registry = registry
         self.policy = policy
@@ -243,12 +301,21 @@ class ToolLoop:
         self.max_iterations = max(1, max_iterations)
         #: Locale tag the client declared ('pt-BR', 'en'); steers the answer's language.
         self.language = language
+        self.ctx_size = ctx_size
+        self.auto_compact = auto_compact
+        self.max_calls_per_turn = max_calls_per_turn
+        self.detect_loops = detect_loops
+        self._compactor = ContextBudgetManager()
 
     @property
     def interactive(self) -> bool:
         return self.approval is not None
 
-    async def _handle_call(self, call: dict[str, Any]) -> tuple[dict[str, Any], ToolStep]:
+    async def _handle_call(
+        self,
+        call: dict[str, Any],
+        seen_signatures: set[str] | None = None,
+    ) -> tuple[dict[str, Any], ToolStep]:
         """Gate and execute one tool call; return its tool-message and step."""
         call_id = call.get("id") or ""
         fn = call.get("function") or {}
@@ -263,11 +330,17 @@ class ToolLoop:
             if not isinstance(arguments, dict):
                 raise ValueError("arguments must be an object")
         except (json.JSONDecodeError, ValueError, TypeError):
+            hint = ""
+            resolved = self.registry.resolve(name)
+            if resolved is not None and isinstance(resolved[1].input_schema, dict):
+                props = resolved[1].input_schema.get("properties")
+                if isinstance(props, dict) and props:
+                    hint = f" Expected JSON object with keys: {sorted(props.keys())}."
             step = ToolStep(
                 tool=name, access="unknown", permission="deny", executed=False,
                 reason="invalid tool arguments (not a JSON object)", is_error=True,
             )
-            return _tool_msg("Error: tool arguments were not valid JSON."), step
+            return _tool_msg(f"Error: tool arguments were not valid JSON.{hint}"), step
 
         found = self.registry.resolve(name)
         if found is None:
@@ -278,6 +351,29 @@ class ToolLoop:
             return _tool_msg(f"Error: unknown tool {name!r}."), step
 
         _provider, spec = found
+
+        missing_err = _validate_required_arguments(spec, arguments)
+        if missing_err is not None:
+            step = ToolStep(
+                tool=spec.name, arguments_keys=sorted(arguments.keys()), access="unknown",
+                permission="deny", executed=False, reason="missing required arguments",
+                is_error=True, content_preview=missing_err[:200],
+            )
+            return _tool_msg(missing_err), step
+
+        sig = _call_signature(spec.name, arguments)
+        if self.detect_loops and seen_signatures is not None and sig in seen_signatures:
+            msg = (
+                f"Error: duplicate tool call to {spec.name!r} with identical arguments. "
+                "Use the previous result already in context or try a different approach."
+            )
+            step = ToolStep(
+                tool=spec.name, arguments_keys=sorted(arguments.keys()), access="unknown",
+                permission="deny", executed=False, reason="duplicate tool call prevented",
+                is_error=True, content_preview=msg[:200],
+            )
+            return _tool_msg(msg), step
+
         decision = self.policy.decide(spec, arguments, interactive=self.interactive)
 
         permission = decision.permission
@@ -297,9 +393,11 @@ class ToolLoop:
             return _tool_msg(content), step
 
         result = await self.registry.call(spec.name, arguments)
+        if seen_signatures is not None:
+            seen_signatures.add(sig)
         if self.audit is not None:
             self.audit.record(spec, decision, executed=True, arguments=arguments)
-        content = _truncate(result.content)
+        content = _truncate(result.content, ctx_size=self.ctx_size)
         step = ToolStep(
             tool=spec.name, arguments_keys=sorted(arguments.keys()), access=decision.access,
             permission="allow", executed=True, reason=decision.reason,
@@ -324,8 +422,14 @@ class ToolLoop:
         if tools:
             convo = _with_tool_guidance(convo, self.language)
         ran_tools = False
+        seen_signatures: set[str] = set()
 
         for i in range(self.max_iterations):
+            if self.auto_compact and self.ctx_size:
+                convo, report = self._compactor.compact_messages(convo, ctx_size=self.ctx_size)
+                if report.compacted:
+                    yield {"type": "compacted", "report": report}
+
             response = await model_fn(convo, tools)
             message = _message_of(response)
             tool_calls = message.get("tool_calls")
@@ -346,15 +450,19 @@ class ToolLoop:
                     )
                 yield {
                     "type": "final",
-                    "response": response,
+                    "response": _normalize_final_response(response),
                     "iterations": i + 1,
                     "stopped_on_limit": False,
                 }
                 return
 
-            convo.append(message)
+            if self.max_calls_per_turn is not None and len(tool_calls) > self.max_calls_per_turn:
+                tool_calls = tool_calls[: self.max_calls_per_turn]
+                message = {**message, "tool_calls": tool_calls}
+
+            convo.append(_sanitize_assistant_for_history(message))
             for call in tool_calls:
-                tool_msg, step = await self._handle_call(call)
+                tool_msg, step = await self._handle_call(call, seen_signatures=seen_signatures)
                 convo.append(tool_msg)
                 yield {"type": "step", "step": step}
             if not ran_tools and convo and convo[0].get("role") == "system":
@@ -368,6 +476,10 @@ class ToolLoop:
             ran_tools = True
 
         # Budget spent with tools still pending: force a text-only final answer.
+        if self.auto_compact and self.ctx_size:
+            convo, report = self._compactor.compact_messages(convo, ctx_size=self.ctx_size)
+            if report.compacted:
+                yield {"type": "compacted", "report": report}
         response = await model_fn(convo, [])
         if _is_blank(response):
             response = await model_fn(
@@ -375,7 +487,7 @@ class ToolLoop:
             )
         yield {
             "type": "final",
-            "response": response,
+            "response": _normalize_final_response(response),
             "iterations": self.max_iterations,
             "stopped_on_limit": True,
         }
@@ -390,7 +502,7 @@ class ToolLoop:
         async for event in self.run_events(messages, model_fn):
             if event["type"] == "step":
                 steps.append(event["step"])
-            else:
+            elif event["type"] == "final":
                 final = event
         return ToolLoopResult(
             response=final.get("response", {}),

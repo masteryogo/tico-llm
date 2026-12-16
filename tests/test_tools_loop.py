@@ -361,3 +361,111 @@ def test_guidance_forbids_asking_the_user_for_a_path() -> None:
     # refusals here reliably produced them.
     assert "no access" not in text
     assert len(_TOOL_SYSTEM_GUIDANCE) < 200
+
+
+async def test_missing_required_arguments_returns_self_correction_feedback() -> None:
+    class StrictProvider(FakeProvider):
+        async def list_tools(self) -> list[ToolSpec]:
+            return [
+                ToolSpec(
+                    name="tico-read_file",
+                    provider="tico",
+                    raw_name="read_file",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                        "required": ["path"],
+                    },
+                )
+            ]
+
+    reg = ToolRegistry([StrictProvider()])
+    await reg.load()
+    loop = ToolLoop(reg, ToolPolicy())
+    model = ScriptedModel(
+        [
+            _call("tico-read_file", {}, call_id="c1"),
+            _call("tico-read_file", {"path": "README.md"}, call_id="c2"),
+            _text("ok"),
+        ]
+    )
+    result = await loop.run([{"role": "user", "content": "read readme"}], model)
+    assert result.iterations == 3
+    assert result.steps[0].executed is False
+    assert result.steps[0].is_error is True
+    assert "missing required argument" in result.steps[0].content_preview
+    assert result.steps[1].executed is True
+
+
+async def test_duplicate_identical_tool_call_is_prevented_across_turns() -> None:
+    provider = FakeProvider()
+    reg = ToolRegistry([provider])
+    await reg.load()
+    loop = ToolLoop(reg, ToolPolicy(), detect_loops=True)
+    model = ScriptedModel(
+        [
+            _call("tico-rag_search", {"query": "same"}, call_id="c1"),
+            _call("tico-rag_search", {"query": "same"}, call_id="c2"),
+            _text("done"),
+        ]
+    )
+    result = await loop.run([{"role": "user", "content": "q"}], model)
+    assert len(provider.calls) == 1
+    assert result.steps[0].executed is True
+    assert result.steps[1].executed is False
+    assert result.steps[1].reason == "duplicate tool call prevented"
+
+
+async def test_thinking_blocks_stripped_from_loop_history_and_lifted_on_final() -> None:
+    reg = await _registry()
+    loop = ToolLoop(reg, ToolPolicy())
+    call_with_think = _call("tico-rag_search", {"query": "x"})
+    call_with_think["choices"][0]["message"]["content"] = "<think>secret loop thought</think>"
+    model = ScriptedModel(
+        [
+            call_with_think,
+            _text("<think>final thought</think>\nFinal clean answer."),
+        ]
+    )
+    result = await loop.run([{"role": "user", "content": "q"}], model)
+    # History passed to turn 2 must NOT contain previous turn's <think> block.
+    prev_assistant = [m for m in model.convos[-1] if m.get("role") == "assistant"][0]
+    assert prev_assistant.get("content") is None
+    assert "reasoning_content" not in prev_assistant
+    # Final response has reasoning_content separated and clean visible content.
+    final_msg = result.response["choices"][0]["message"]
+    assert final_msg["reasoning_content"] == "final thought"
+    assert final_msg["content"] == "Final clean answer."
+
+
+async def test_max_calls_per_turn_caps_parallel_calls() -> None:
+    provider = FakeProvider()
+    reg = ToolRegistry([provider])
+    await reg.load()
+    loop = ToolLoop(reg, ToolPolicy(), max_calls_per_turn=1)
+    two_calls = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "tico-rag_search", "arguments": '{"query":"a"}'},
+                        },
+                        {
+                            "id": "c2",
+                            "type": "function",
+                            "function": {"name": "tico-rag_search", "arguments": '{"query":"b"}'},
+                        },
+                    ],
+                }
+            }
+        ]
+    }
+    model = ScriptedModel([two_calls, _text("answered after 1 call")])
+    result = await loop.run([{"role": "user", "content": "q"}], model)
+    assert len(provider.calls) == 1
+    assert len(result.steps) == 1

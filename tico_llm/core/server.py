@@ -40,6 +40,7 @@ from tico_llm.core.config import (
     load_settings,
     save_persisted_config,
 )
+from tico_llm.core.context import ContextBudgetManager
 from tico_llm.core.daemon_record import clear_record, write_record
 from tico_llm.core.devdocs_jobs import DocsetIndexer
 from tico_llm.core.errors import ModelInUseError, ModelNotFoundError, describe
@@ -52,6 +53,13 @@ from tico_llm.core.local_runtime import (
     model_disk_bytes,
 )
 from tico_llm.core.rag import LocalRAGEngine, RetrievedChunk, augment_messages_with_rag
+from tico_llm.core.reasoning import (
+    ReasoningEffort,
+    ThinkingStreamParser,
+    apply_reasoning_to_payload,
+    default_thinking_budget,
+    extract_message_reasoning,
+)
 from tico_llm.core.router import HybridRouter
 from tico_llm.core.storage import PocketStorage
 from tico_llm.tools.devdocs import (
@@ -122,6 +130,10 @@ class ChatCompletionRequest(BaseModel):
     # reliable than hoping the model infers the answer's language from a context
     # full of English tool output.
     language: str | None = None
+    # Reasoning & context harness controls (optional, backwards-compatible).
+    reasoning_effort: ReasoningEffort | None = None
+    thinking_budget: int | None = Field(default=None, ge=0)
+    auto_compact: bool | None = None
 
 
 class ToolApprovalRequest(BaseModel):
@@ -160,6 +172,8 @@ class ConfigUpdateRequest(BaseModel):
     # which OS the daemon runs on. It sends paths; the daemon joins them.
     tool_fs_roots: str | list[str] | None = None
     tool_max_iterations: int | None = None
+    reasoning_effort: ReasoningEffort | None = None
+    auto_compact_context: bool | None = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -253,9 +267,16 @@ def _tool_model_fn(
 
 
 def _build_tool_loop(
-    ctx: DaemonContext, registry: ToolRegistry, language: str | None = None
+    ctx: DaemonContext,
+    registry: ToolRegistry,
+    language: str | None = None,
+    *,
+    auto_compact: bool | None = None,
 ) -> ToolLoop:
     """Build the headless server-side loop (no approval callback)."""
+    effective_compact = (
+        ctx.settings.auto_compact_context if auto_compact is None else auto_compact
+    )
     return ToolLoop(
         registry,
         ToolPolicy.from_settings(ctx.settings),
@@ -263,6 +284,8 @@ def _build_tool_loop(
         approval=None,
         max_iterations=ctx.settings.tool_max_iterations,
         language=language,
+        ctx_size=getattr(ctx.local_runtime, "active_ctx_size", None),
+        auto_compact=effective_compact,
     )
 
 
@@ -314,6 +337,10 @@ def _stream_tool_loop(
                     payload_out = {"tico_tool_step": event["step"].model_dump()}
                     yield f"data: {json.dumps(payload_out, ensure_ascii=False)}\n\n"
                     continue
+                if event["type"] == "compacted":
+                    payload_out = {"tico_context": event["report"].model_dump()}
+                    yield f"data: {json.dumps(payload_out, ensure_ascii=False)}\n\n"
+                    continue
                 response = event["response"]
                 content = _extract_assistant_text(response)
                 meta = response.get("tico") or {}
@@ -341,6 +368,12 @@ def _final_chunk(
     response: dict[str, Any], content: str, rag_sources: list[dict[str, Any]]
 ) -> dict[str, Any]:
     meta = response.get("tico") or {}
+    delta: dict[str, Any] = {"role": "assistant", "content": content}
+    choices = response.get("choices") or []
+    if choices and isinstance(choices[0], dict):
+        msg = choices[0].get("message") or {}
+        if isinstance(msg.get("reasoning_content"), str) and msg["reasoning_content"]:
+            delta["reasoning_content"] = msg["reasoning_content"]
     chunk: dict[str, Any] = {
         "id": response.get("id", "chatcmpl-tico"),
         "object": "chat.completion.chunk",
@@ -348,7 +381,7 @@ def _final_chunk(
         "choices": [
             {
                 "index": 0,
-                "delta": {"role": "assistant", "content": content},
+                "delta": delta,
                 "finish_reason": "stop",
             }
         ],
@@ -410,6 +443,8 @@ def _stream_tool_loop_interactive(
         approval=approval,
         max_iterations=ctx.settings.tool_max_iterations,
         language=language,
+        ctx_size=getattr(ctx.local_runtime, "active_ctx_size", None),
+        auto_compact=ctx.settings.auto_compact_context,
     )
 
     async def _drive() -> None:
@@ -417,6 +452,8 @@ def _stream_tool_loop_interactive(
             async for event in loop.run_events(messages, model_fn):
                 if event["type"] == "step":
                     await queue.put(("event", {"tico_tool_step": event["step"].model_dump()}))
+                elif event["type"] == "compacted":
+                    await queue.put(("event", {"tico_context": event["report"].model_dump()}))
                 else:
                     await queue.put(("final", event["response"]))
         except Exception as exc:  # noqa: BLE001 - surfaced to the client as an SSE error
@@ -734,11 +771,33 @@ def create_app(
         payload = req.model_dump(
             exclude={
                 "mode", "use_rag", "rag_top_k", "conversation_id", "use_tools",
-                "interactive", "language",
+                "interactive", "language", "reasoning_effort", "thinking_budget",
+                "auto_compact",
             },
             exclude_none=True,
         )
+        effective_effort: ReasoningEffort = req.reasoning_effort or ctx.settings.reasoning_effort
+        effective_compact = (
+            ctx.settings.auto_compact_context if req.auto_compact is None else req.auto_compact
+        )
+        active_ctx_size = getattr(ctx.local_runtime, "active_ctx_size", None)
+        effective_budget = (
+            req.thinking_budget
+            if req.thinking_budget is not None
+            else default_thinking_budget(effective_effort, ctx_size=active_ctx_size)
+        )
+        compaction_report = None
+        if effective_compact and active_ctx_size and not tools_active:
+            messages, compaction_report = ContextBudgetManager().compact_messages(
+                messages, ctx_size=active_ctx_size
+            )
         payload["messages"] = messages
+        payload = apply_reasoning_to_payload(
+            payload,
+            effective_effort,
+            thinking_budget=effective_budget,
+            model_id=ctx.local_runtime.active_model_id or req.model,
+        )
 
         # Server-side tool loop (native + MCP tools). Supports both a single
         # JSON body and an SSE stream that emits one event per tool step.
@@ -789,34 +848,65 @@ def create_app(
             async def _event_generator() -> AsyncIterator[str]:
                 collected: list[str] = []
                 first_chunk = True
+                think_parser = ThinkingStreamParser(
+                    budget_tokens=effective_budget if effective_budget > 0 else None
+                )
+                if compaction_report and compaction_report.compacted:
+                    ctx_evt = {"tico_context": compaction_report.model_dump()}
+                    yield f"data: {json.dumps(ctx_evt, ensure_ascii=False)}\n\n"
                 async for line in routed_stream:
-                    if (
-                        first_chunk
-                        and rag_sources
-                        and line.startswith("data: ")
-                        and not line.startswith("data: [DONE]")
-                    ):
-                        try:
-                            obj = json.loads(line[6:].strip())
-                            if isinstance(obj, dict):
-                                obj["rag_sources"] = rag_sources
-                                line = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
-                        except json.JSONDecodeError:
-                            pass
+                    if not line.startswith("data: ") or line.startswith("data: [DONE]"):
+                        for kind, piece in think_parser.flush():
+                            if kind == "content" and piece:
+                                collected.append(piece)
+                        yield line
+                        continue
+
+                    try:
+                        obj = json.loads(line[6:].strip())
+                    except json.JSONDecodeError:
+                        yield line
+                        continue
+
+                    if not isinstance(obj, dict):
+                        yield line
+                        continue
+
+                    if first_chunk and rag_sources:
+                        obj["rag_sources"] = rag_sources
                         first_chunk = False
 
-                    if (
-                        req.conversation_id
-                        and line.startswith("data: ")
-                        and not line.startswith("data: [DONE]")
-                    ):
-                        try:
-                            obj = json.loads(line[6:].strip())
-                            delta = (obj.get("choices") or [{}])[0].get("delta") or {}
-                            if isinstance(delta.get("content"), str):
-                                collected.append(delta["content"])
-                        except Exception:
-                            pass
+                    choices = obj.get("choices")
+                    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                        delta = choices[0].get("delta")
+                        if isinstance(delta, dict):
+                            raw_content = delta.get("content")
+                            raw_reasoning = delta.get("reasoning_content")
+                            c_delta = raw_content if isinstance(raw_content, str) else None
+                            r_delta = raw_reasoning if isinstance(raw_reasoning, str) else None
+                            if c_delta is not None or r_delta is not None:
+                                events = think_parser.feed(
+                                    content_delta=c_delta,
+                                    reasoning_delta=r_delta,
+                                )
+                                new_delta = {
+                                    k: v
+                                    for k, v in delta.items()
+                                    if k not in {"content", "reasoning_content"}
+                                }
+                                thought_text = "".join(t for k, t in events if k == "thinking")
+                                visible_text = "".join(t for k, t in events if k == "content")
+                                if thought_text:
+                                    new_delta["reasoning_content"] = thought_text
+                                if visible_text:
+                                    new_delta["content"] = visible_text
+                                    if req.conversation_id:
+                                        collected.append(visible_text)
+                                choices[0]["delta"] = new_delta
+                                line = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+                    elif first_chunk and rag_sources:
+                        line = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
                     yield line
 
                 if req.conversation_id and collected:
@@ -842,6 +932,18 @@ def create_app(
             raise _http_error(503, exc) from exc
 
         body = dict(result.response)
+        choices = body.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message")
+            if isinstance(msg, dict):
+                reasoning_text, visible_text = extract_message_reasoning(msg)
+                if reasoning_text:
+                    new_msg = dict(msg)
+                    new_msg["reasoning_content"] = reasoning_text
+                    new_msg["content"] = visible_text
+                    body["choices"] = [dict(choices[0], message=new_msg), *choices[1:]]
+        if compaction_report and compaction_report.compacted:
+            body["tico_context"] = compaction_report.model_dump()
         if rag_chunks:
             body["rag_sources"] = [c.model_dump() for c in rag_chunks]
 

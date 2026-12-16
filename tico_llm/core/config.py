@@ -13,6 +13,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from tico_llm.core.reasoning import ReasoningEffort
+
 logger = logging.getLogger(__name__)
 
 RoutingMode = Literal["auto", "local", "cloud_free"]
@@ -115,6 +117,12 @@ class PersistedConfig(BaseModel):
     #: Maximum model<->tool round-trips before the loop stops.
     tool_max_iterations: int = 6
 
+    # --- Reasoning & Context Harness ---
+    #: Controls thinking budget and hybrid-thinking flags ('none'|'low'|'medium'|'high').
+    reasoning_effort: ReasoningEffort = "medium"
+    #: Automatically compact old tool outputs/turns before overflowing local ctx_size.
+    auto_compact_context: bool = True
+
 
 class TicoSettings(BaseSettings):
     """Runtime settings merging defaults, ~/.tico/config.json, and env vars."""
@@ -141,6 +149,8 @@ class TicoSettings(BaseSettings):
     tool_overrides: dict[str, ToolPermission] = Field(default_factory=dict)
     tool_fs_roots: str | None = None
     tool_max_iterations: int = 6
+    reasoning_effort: ReasoningEffort = "medium"
+    auto_compact_context: bool = True
 
     routing_mode: RoutingMode = "auto"
     default_local_model: str | None = None
@@ -204,6 +214,8 @@ class TicoSettings(BaseSettings):
             # and is a character the daemon knows and the front end does not.
             "tool_fs_roots_list": [str(p) for p in parse_fs_roots(self.tool_fs_roots)],
             "tool_max_iterations": self.tool_max_iterations,
+            "reasoning_effort": self.reasoning_effort,
+            "auto_compact_context": self.auto_compact_context,
             "tool_overrides": dict(self.tool_overrides),
             # Server ``env`` can hold secrets, so only non-sensitive fields are
             # surfaced; ``env`` keys and values never leave the daemon here.

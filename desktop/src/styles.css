@@ -3106,3 +3106,57 @@ textarea {
   color: var(--muted);
   font-style: italic;
 }
+
+
+/* --- Dimmed / collapsed reasoning block (Qwen3 / <think> / reasoning_content) --- */
+.thinking-disclosure {
+  margin: 0 0 0.55rem 0;
+  border-left: 2px solid rgba(148, 163, 184, 0.28);
+  padding-left: 0.75rem;
+  color: rgba(148, 163, 184, 0.78);
+  font-size: 0.84rem;
+}
+
+.thinking-summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  opacity: 0.82;
+  transition: opacity 0.15s ease;
+}
+
+.thinking-summary::-webkit-details-marker {
+  display: none;
+}
+
+.thinking-summary::before {
+  content: "▸";
+  font-size: 0.75rem;
+  transition: transform 0.15s ease;
+}
+
+.thinking-disclosure[open] > .thinking-summary::before {
+  transform: rotate(90deg);
+}
+
+.thinking-summary:hover {
+  opacity: 1;
+}
+
+.thinking-body {
+  margin: 0.45rem 0 0.2rem 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.45);
+  color: rgba(148, 163, 184, 0.85);
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 18rem;
+  overflow-y: auto;
+}

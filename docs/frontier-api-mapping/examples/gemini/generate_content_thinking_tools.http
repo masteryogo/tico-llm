@@ -1,0 +1,56 @@
+### Google Gemini — generateContent com thinkingConfig, thoughtSignature e Function Calling
+### Protocolo: POST /v1beta/models/{model}:generateContent
+### Credencial: sintetica (substituir GEMINI_API_KEY em testes reais)
+
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent HTTP/1.1
+Host: generativelanguage.googleapis.com
+x-goog-api-key: AIza-test-placeholder-gemini
+Content-Type: application/json
+
+{
+  "systemInstruction": {
+    "parts": [{ "text": "Voce e um assistente tecnico. Use get_weather para consultar clima." }]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [{ "text": "Qual a temperatura atual em Curitiba?" }]
+    }
+  ],
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "get_weather",
+          "description": "Retorna temperatura atual de uma cidade.",
+          "parameters": {
+            "type": "OBJECT",
+            "properties": {
+              "city": { "type": "STRING" }
+            },
+            "required": ["city"]
+          }
+        }
+      ]
+    }
+  ],
+  "toolConfig": {
+    "functionCallingConfig": {
+      "mode": "AUTO"
+    }
+  },
+  "generationConfig": {
+    "temperature": 0.2,
+    "maxOutputTokens": 1024,
+    "thinkingConfig": {
+      "includeThoughts": true,
+      "thinkingBudget": 2048
+    }
+  }
+}
+
+### cURL streaming SSE equivalente:
+# curl -sS "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse" \
+#   -H "x-goog-api-key: $GEMINI_API_KEY" \
+#   -H "Content-Type: application/json" \
+#   -d @generate_content_request.json

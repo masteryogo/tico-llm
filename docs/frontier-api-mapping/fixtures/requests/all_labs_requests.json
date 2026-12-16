@@ -1,0 +1,211 @@
+{
+  "fixtures": [
+    {
+      "id": "openai_chat_minimal_valid",
+      "laboratory": "openai",
+      "endpoint": "POST /v1/chat/completions",
+      "protocol_version": "v1 / OpenAPI 2.3.0",
+      "schema": "openai/chat_completions_request.schema.json",
+      "scenario": "minimal_valid",
+      "expected_valid": true,
+      "payload": {
+        "model": "gpt-4.1",
+        "messages": [{ "role": "user", "content": "Ola" }]
+      }
+    },
+    {
+      "id": "openai_chat_complete_tools_valid",
+      "laboratory": "openai",
+      "endpoint": "POST /v1/chat/completions",
+      "protocol_version": "v1 / OpenAPI 2.3.0",
+      "schema": "openai/chat_completions_request.schema.json",
+      "scenario": "complete_tools_reasoning_structured",
+      "expected_valid": true,
+      "payload": {
+        "model": "o4-mini",
+        "messages": [
+          { "role": "developer", "content": "Responda em JSON." },
+          { "role": "user", "content": "Qual o clima em SP?" },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_01",
+                "type": "function",
+                "function": { "name": "get_weather", "arguments": "{\"city\":\"SP\"}" }
+              }
+            ]
+          },
+          { "role": "tool", "tool_call_id": "call_01", "content": "{\"temp_c\": 24}" }
+        ],
+        "reasoning_effort": "medium",
+        "max_completion_tokens": 512,
+        "parallel_tool_calls": false,
+        "stream": true,
+        "stream_options": { "include_usage": true }
+      }
+    },
+    {
+      "id": "openai_chat_invalid_missing_tool_call_id",
+      "laboratory": "openai",
+      "endpoint": "POST /v1/chat/completions",
+      "protocol_version": "v1 / OpenAPI 2.3.0",
+      "schema": "openai/chat_completions_request.schema.json",
+      "scenario": "invalid_tool_message_missing_tool_call_id",
+      "expected_valid": false,
+      "payload": {
+        "model": "gpt-4.1",
+        "messages": [{ "role": "tool", "content": "24C" }]
+      }
+    },
+    {
+      "id": "openai_chat_invalid_temperature_out_of_range",
+      "laboratory": "openai",
+      "endpoint": "POST /v1/chat/completions",
+      "protocol_version": "v1 / OpenAPI 2.3.0",
+      "schema": "openai/chat_completions_request.schema.json",
+      "scenario": "extreme_value_temperature_gt_2",
+      "expected_valid": false,
+      "payload": {
+        "model": "gpt-4.1",
+        "messages": [{ "role": "user", "content": "Oi" }],
+        "temperature": 2.5
+      }
+    },
+    {
+      "id": "openai_responses_valid",
+      "laboratory": "openai",
+      "endpoint": "POST /v1/responses",
+      "protocol_version": "v1 / OpenAPI 2.3.0",
+      "schema": "openai/responses_request.schema.json",
+      "scenario": "valid_reasoning_and_mcp",
+      "expected_valid": true,
+      "payload": {
+        "model": "o4-mini",
+        "instructions": "Seja conciso.",
+        "input": "Liste os arquivos.",
+        "reasoning": { "effort": "high", "summary": "detailed" },
+        "store": false,
+        "include": ["reasoning.encrypted_content"],
+        "tools": [
+          { "type": "mcp", "server_label": "repo", "server_url": "https://mcp.example.invalid/sse" }
+        ]
+      }
+    },
+    {
+      "id": "anthropic_messages_minimal_valid",
+      "laboratory": "anthropic",
+      "endpoint": "POST /v1/messages",
+      "protocol_version": "anthropic-version: 2026-10-21",
+      "schema": "anthropic/messages_request.schema.json",
+      "scenario": "minimal_valid",
+      "expected_valid": true,
+      "payload": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 256,
+        "messages": [{ "role": "user", "content": "Ola" }]
+      }
+    },
+    {
+      "id": "anthropic_messages_invalid_missing_max_tokens",
+      "laboratory": "anthropic",
+      "endpoint": "POST /v1/messages",
+      "protocol_version": "anthropic-version: 2026-10-21",
+      "schema": "anthropic/messages_request.schema.json",
+      "scenario": "invalid_missing_required_max_tokens",
+      "expected_valid": false,
+      "payload": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": "Ola" }]
+      }
+    },
+    {
+      "id": "anthropic_messages_invalid_thinking_budget_below_1024",
+      "laboratory": "anthropic",
+      "endpoint": "POST /v1/messages",
+      "protocol_version": "anthropic-version: 2026-10-21",
+      "schema": "anthropic/messages_request.schema.json",
+      "scenario": "extreme_value_thinking_budget_too_small",
+      "expected_valid": false,
+      "payload": {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 2048,
+        "thinking": { "type": "enabled", "budget_tokens": 512 },
+        "messages": [{ "role": "user", "content": "Calcule" }]
+      }
+    },
+    {
+      "id": "gemini_generate_content_minimal_valid",
+      "laboratory": "gemini",
+      "endpoint": "POST /v1beta/models/{model}:generateContent",
+      "protocol_version": "v1beta",
+      "schema": "gemini/generate_content_request.schema.json",
+      "scenario": "minimal_valid",
+      "expected_valid": true,
+      "payload": {
+        "contents": [{ "role": "user", "parts": [{ "text": "Ola" }] }]
+      }
+    },
+    {
+      "id": "gemini_generate_content_invalid_role_assistant",
+      "laboratory": "gemini",
+      "endpoint": "POST /v1beta/models/{model}:generateContent",
+      "protocol_version": "v1beta",
+      "schema": "gemini/generate_content_request.schema.json",
+      "scenario": "invalid_role_assistant_instead_of_model",
+      "expected_valid": false,
+      "payload": {
+        "contents": [{ "role": "assistant", "parts": [{ "text": "Oi" }] }]
+      }
+    },
+    {
+      "id": "qwen_dashscope_native_valid",
+      "laboratory": "qwen",
+      "endpoint": "POST /api/v1/services/aigc/text-generation/generation",
+      "protocol_version": "api/v1",
+      "schema": "qwen/dashscope_generation_request.schema.json",
+      "scenario": "valid_with_thinking_and_incremental",
+      "expected_valid": true,
+      "payload": {
+        "model": "qwen-plus",
+        "input": { "messages": [{ "role": "user", "content": "Explique RAG." }] },
+        "parameters": {
+          "result_format": "message",
+          "enable_thinking": true,
+          "thinking_budget": 2048,
+          "incremental_output": true
+        }
+      }
+    },
+    {
+      "id": "qwen_dashscope_native_invalid_empty_input",
+      "laboratory": "qwen",
+      "endpoint": "POST /api/v1/services/aigc/text-generation/generation",
+      "protocol_version": "api/v1",
+      "schema": "qwen/dashscope_generation_request.schema.json",
+      "scenario": "invalid_input_without_messages_or_prompt",
+      "expected_valid": false,
+      "payload": {
+        "model": "qwen-plus",
+        "input": {}
+      }
+    },
+    {
+      "id": "qwen_compatible_chat_valid",
+      "laboratory": "qwen",
+      "endpoint": "POST /compatible-mode/v1/chat/completions",
+      "protocol_version": "compatible-mode/v1",
+      "schema": "qwen/compatible_chat_request.schema.json",
+      "scenario": "valid_qwen_extensions",
+      "expected_valid": true,
+      "payload": {
+        "model": "qwen-plus",
+        "messages": [{ "role": "user", "content": "Resolva 2+2." }],
+        "enable_thinking": true,
+        "thinking_budget": 1024,
+        "enable_search": false
+      }
+    }
+  ]
+}

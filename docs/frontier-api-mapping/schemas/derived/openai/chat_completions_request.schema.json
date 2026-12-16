@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tico-llm.local/schemas/derived/openai/chat_completions_request.schema.json",
+  "title": "OpenAI CreateChatCompletionRequest (Derived)",
+  "description": "Schema derivado para POST /v1/chat/completions baseado na especificacao oficial OpenAI OpenAPI 3.1 (v2.3.0).",
+  "x-source-metadata": {
+    "laboratory": "openai",
+    "api": "Chat Completions API",
+    "endpoint": "POST /v1/chat/completions",
+    "version": "v1 / OpenAPI 2.3.0",
+    "source": "schemas/official/openai/openapi.yaml (commit 840890ea660bc83af36a09a2193e6acd68179f1b)",
+    "extracted_at": "2026-12-15",
+    "nature": "derived",
+    "known_limitations": [
+      "Foca nos campos principais de chat, tools, structured outputs, reasoning_effort e multimodalidade.",
+      "Campos legados/deprecated (functions, function_call) sao mantidos como opcionais apenas para compatibilidade."
+    ]
+  },
+  "type": "object",
+  "required": ["model", "messages"],
+  "properties": {
+    "model": { "type": "string", "minLength": 1 },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/ChatMessage" }
+    },
+    "temperature": { "type": ["number", "null"], "minimum": 0, "maximum": 2, "default": 1 },
+    "top_p": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "default": 1 },
+    "n": { "type": ["integer", "null"], "minimum": 1, "maximum": 128, "default": 1 },
+    "stream": { "type": ["boolean", "null"], "default": false },
+    "stream_options": {
+      "type": ["object", "null"],
+      "properties": {
+        "include_usage": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "stop": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" }, "maxItems": 4 },
+        { "type": "null" }
+      ]
+    },
+    "max_tokens": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "deprecated": true,
+      "description": "Deprecated para modelos de raciocinio; preferir max_completion_tokens."
+    },
+    "max_completion_tokens": { "type": ["integer", "null"], "minimum": 1 },
+    "presence_penalty": { "type": ["number", "null"], "minimum": -2, "maximum": 2, "default": 0 },
+    "frequency_penalty": { "type": ["number", "null"], "minimum": -2, "maximum": 2, "default": 0 },
+    "logit_bias": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": "number", "minimum": -100, "maximum": 100 }
+    },
+    "logprobs": { "type": ["boolean", "null"], "default": false },
+    "top_logprobs": { "type": ["integer", "null"], "minimum": 0, "maximum": 20 },
+    "seed": { "type": ["integer", "null"] },
+    "user": { "type": "string" },
+    "reasoning_effort": {
+      "type": ["string", "null"],
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", null]
+    },
+    "response_format": { "$ref": "#/$defs/ResponseFormat" },
+    "tools": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ToolDefinition" }
+    },
+    "tool_choice": {
+      "oneOf": [
+        { "type": "string", "enum": ["none", "auto", "required"] },
+        {
+          "type": "object",
+          "required": ["type", "function"],
+          "properties": {
+            "type": { "const": "function" },
+            "function": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        }
+      ]
+    },
+    "parallel_tool_calls": { "type": "boolean", "default": true },
+    "modalities": {
+      "type": ["array", "null"],
+      "items": { "type": "string", "enum": ["text", "audio"] }
+    },
+    "audio": {
+      "type": ["object", "null"],
+      "required": ["voice", "format"],
+      "properties": {
+        "voice": { "type": "string" },
+        "format": { "type": "string", "enum": ["wav", "mp3", "flac", "opus", "pcm16"] }
+      }
+    },
+    "store": { "type": ["boolean", "null"], "default": false },
+    "metadata": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": "string" }
+    },
+    "service_tier": {
+      "type": ["string", "null"],
+      "enum": ["auto", "default", "flex", "priority", null]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ContentPart": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "image_url"],
+          "properties": {
+            "type": { "const": "image_url" },
+            "image_url": {
+              "type": "object",
+              "required": ["url"],
+              "properties": {
+                "url": { "type": "string" },
+                "detail": { "type": "string", "enum": ["auto", "low", "high"], "default": "auto" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "input_audio"],
+          "properties": {
+            "type": { "const": "input_audio" },
+            "input_audio": {
+              "type": "object",
+              "required": ["data", "format"],
+              "properties": {
+                "data": { "type": "string" },
+                "format": { "type": "string", "enum": ["wav", "mp3"] }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "file"],
+          "properties": {
+            "type": { "const": "file" },
+            "file": {
+              "type": "object",
+              "properties": {
+                "file_id": { "type": "string" },
+                "file_data": { "type": "string" },
+                "filename": { "type": "string" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ChatMessage": {
+      "type": "object",
+      "required": ["role"],
+      "properties": {
+        "role": { "type": "string", "enum": ["developer", "system", "user", "assistant", "tool"] },
+        "content": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "$ref": "#/$defs/ContentPart" } },
+            { "type": "null" }
+          ]
+        },
+        "name": { "type": "string" },
+        "tool_call_id": { "type": "string" },
+        "tool_calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "function"],
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "const": "function" },
+              "function": {
+                "type": "object",
+                "required": ["name", "arguments"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "arguments": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "refusal": { "type": ["string", "null"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "tool" } } },
+          "then": { "required": ["tool_call_id", "content"] }
+        }
+      ]
+    },
+    "ResponseFormat": {
+      "oneOf": [
+        { "type": "object", "required": ["type"], "properties": { "type": { "const": "text" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type"], "properties": { "type": { "const": "json_object" } }, "additionalProperties": false },
+        {
+          "type": "object",
+          "required": ["type", "json_schema"],
+          "properties": {
+            "type": { "const": "json_schema" },
+            "json_schema": {
+              "type": "object",
+              "required": ["name", "schema"],
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },
+                "description": { "type": "string" },
+                "schema": { "type": "object" },
+                "strict": { "type": ["boolean", "null"], "default": false }
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolDefinition": {
+      "type": "object",
+      "required": ["type", "function"],
+      "properties": {
+        "type": { "const": "function" },
+        "function": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },
+            "description": { "type": "string" },
+            "parameters": { "type": "object" },
+            "strict": { "type": ["boolean", "null"], "default": false }
+          }
+        }
+      }
+    }
+  }
+}

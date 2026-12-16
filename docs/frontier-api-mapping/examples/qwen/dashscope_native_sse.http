@@ -1,0 +1,33 @@
+### Qwen DashScope Native API — Text Generation com Streaming SSE Incremental + Thinking
+### Protocolo: POST /api/v1/services/aigc/text-generation/generation
+### Credencial: sintetica (substituir DASHSCOPE_API_KEY da regiao correspondente)
+
+POST https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/text-generation/generation HTTP/1.1
+Host: dashscope-intl.aliyuncs.com
+Authorization: Bearer sk-dashscope-test-placeholder
+Content-Type: application/json
+X-DashScope-SSE: enable
+
+{
+  "model": "qwen-plus",
+  "input": {
+    "messages": [
+      { "role": "system", "content": "Voce e um engenheiro de software objetivo." },
+      { "role": "user", "content": "Compare B-Tree e LSM-Tree em 3 topicos." }
+    ]
+  },
+  "parameters": {
+    "result_format": "message",
+    "incremental_output": true,
+    "enable_thinking": true,
+    "thinking_budget": 4096,
+    "max_tokens": 1024
+  }
+}
+
+### cURL equivalente:
+# curl -sS https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/text-generation/generation \
+#   -H "Authorization: Bearer $DASHSCOPE_API_KEY" \
+#   -H "Content-Type: application/json" \
+#   -H "X-DashScope-SSE: enable" \
+#   -d @dashscope_native_request.json

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tico-llm.local/schemas/derived/openai/error.schema.json",
+  "title": "OpenAI ErrorResponse (Derived)",
+  "description": "Formato padrao de erro HTTP da API OpenAI.",
+  "x-source-metadata": {
+    "laboratory": "openai",
+    "api": "OpenAI REST API",
+    "endpoint": "All /v1/* endpoints",
+    "version": "v1 / OpenAPI 2.3.0",
+    "source": "schemas/official/openai/openapi.yaml (commit 840890ea660bc83af36a09a2193e6acd68179f1b)",
+    "extracted_at": "2026-12-15",
+    "nature": "derived",
+    "known_limitations": []
+  },
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["message", "type", "param", "code"],
+      "properties": {
+        "message": { "type": "string" },
+        "type": { "type": "string" },
+        "param": { "type": ["string", "null"] },
+        "code": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "additionalProperties": false
+}

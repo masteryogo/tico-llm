@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tico-llm.local/schemas/derived/gemini/generate_content_response.schema.json",
+  "title": "Gemini GenerateContentResponse (Derived REST JSON)",
+  "description": "Schema derivado para resposta de POST /v1beta/models/{model}:generateContent e cada chunk SSE de :streamGenerateContent.",
+  "x-source-metadata": {
+    "laboratory": "gemini",
+    "api": "Generative Language API",
+    "endpoint": "POST /v1beta/models/{model}:generateContent",
+    "version": "v1beta",
+    "source": "schemas/official/gemini/generative_service.proto + content.proto (commit 33303189ec9ea268e54e0bf1cf86fa933ebfc394)",
+    "extracted_at": "2026-12-15",
+    "nature": "derived",
+    "known_limitations": [
+      "Em streaming, candidates[].finishReason e usageMetadata completos chegam tipicamente no ultimo chunk."
+    ]
+  },
+  "type": "object",
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "content": {
+            "type": "object",
+            "properties": {
+              "role": { "type": "string", "enum": ["model"] },
+              "parts": { "type": "array", "items": { "type": "object" } }
+            }
+          },
+          "finishReason": {
+            "type": "string",
+            "enum": [
+              "FINISH_REASON_UNSPECIFIED",
+              "STOP",
+              "MAX_TOKENS",
+              "SAFETY",
+              "RECITATION",
+              "LANGUAGE",
+              "OTHER",
+              "BLOCKLIST",
+              "PROHIBITED_CONTENT",
+              "SPII",
+              "MALFORMED_FUNCTION_CALL",
+              "IMAGE_SAFETY",
+              "UNEXPECTED_TOOL_CALL"
+            ]
+          },
+          "safetyRatings": { "type": "array" },
+          "citationMetadata": { "type": "object" },
+          "groundingMetadata": { "type": "object" },
+          "tokenCount": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "promptFeedback": {
+      "type": "object",
+      "properties": {
+        "blockReason": { "type": "string" },
+        "safetyRatings": { "type": "array" }
+      }
+    },
+    "usageMetadata": {
+      "type": "object",
+      "properties": {
+        "promptTokenCount": { "type": "integer", "minimum": 0 },
+        "cachedContentTokenCount": { "type": "integer", "minimum": 0 },
+        "candidatesTokenCount": { "type": "integer", "minimum": 0 },
+        "thoughtsTokenCount": { "type": "integer", "minimum": 0 },
+        "toolUsePromptTokenCount": { "type": "integer", "minimum": 0 },
+        "totalTokenCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "modelVersion": { "type": "string" },
+    "responseId": { "type": "string" }
+  }
+}

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tico-llm.local/schemas/derived/gemini/generate_content_request.schema.json",
+  "title": "Gemini GenerateContentRequest (Derived REST JSON)",
+  "description": "Schema derivado REST/JSON (camelCase) para POST /v1beta/models/{model}:generateContent baseado nos .proto oficiais do googleapis.",
+  "x-source-metadata": {
+    "laboratory": "gemini",
+    "api": "Generative Language API",
+    "endpoint": "POST /v1beta/models/{model}:generateContent",
+    "version": "v1beta",
+    "source": "schemas/official/gemini/generative_service.proto + content.proto (commit 33303189ec9ea268e54e0bf1cf86fa933ebfc394) + google-genai v3.9.0",
+    "extracted_at": "2026-12-15",
+    "nature": "derived",
+    "known_limitations": [
+      "O campo model vai na URL (/v1beta/models/{model}:generateContent), nao no body JSON.",
+      "thinkingLevel e aceito junto com thinkingBudget para cobrir tanto Gemini 2.5 quanto geracoes Gemini 3/4."
+    ]
+  },
+  "type": "object",
+  "required": ["contents"],
+  "properties": {
+    "contents": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/Content" }
+    },
+    "systemInstruction": { "$ref": "#/$defs/Content" },
+    "tools": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Tool" }
+    },
+    "toolConfig": {
+      "type": "object",
+      "properties": {
+        "functionCallingConfig": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["MODE_UNSPECIFIED", "AUTO", "ANY", "NONE", "VALIDATED"] },
+            "allowedFunctionNames": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "safetySettings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category", "threshold"],
+        "properties": {
+          "category": { "type": "string" },
+          "threshold": { "type": "string" }
+        }
+      }
+    },
+    "generationConfig": { "$ref": "#/$defs/GenerationConfig" },
+    "cachedContent": { "type": "string" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Part": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "inlineData": {
+          "type": "object",
+          "required": ["mimeType", "data"],
+          "properties": {
+            "mimeType": { "type": "string" },
+            "data": { "type": "string" }
+          }
+        },
+        "fileData": {
+          "type": "object",
+          "required": ["fileUri"],
+          "properties": {
+            "mimeType": { "type": "string" },
+            "fileUri": { "type": "string" }
+          }
+        },
+        "functionCall": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "args": { "type": "object" }
+          }
+        },
+        "functionResponse": {
+          "type": "object",
+          "required": ["name", "response"],
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "response": { "type": "object" }
+          }
+        },
+        "executableCode": {
+          "type": "object",
+          "properties": {
+            "language": { "type": "string" },
+            "code": { "type": "string" }
+          }
+        },
+        "codeExecutionResult": {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string" },
+            "output": { "type": "string" }
+          }
+        },
+        "videoMetadata": {
+          "type": "object",
+          "properties": {
+            "startOffset": { "type": "string" },
+            "endOffset": { "type": "string" },
+            "fps": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "thought": { "type": "boolean" },
+        "thoughtSignature": { "type": "string" },
+        "partMetadata": { "type": "object" }
+      }
+    },
+    "Content": {
+      "type": "object",
+      "required": ["parts"],
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "model", "function"] },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Part" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Tool": {
+      "type": "object",
+      "properties": {
+        "functionDeclarations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "description"],
+            "properties": {
+              "name": { "type": "string" },
+              "description": { "type": "string" },
+              "parameters": { "type": "object" },
+              "parametersJsonSchema": { "type": "object" },
+              "response": { "type": "object" }
+            }
+          }
+        },
+        "googleSearch": { "type": "object" },
+        "codeExecution": { "type": "object" },
+        "urlContext": { "type": "object" }
+      }
+    },
+    "GenerationConfig": {
+      "type": "object",
+      "properties": {
+        "stopSequences": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "responseMimeType": { "type": "string" },
+        "responseSchema": { "type": "object" },
+        "responseJsonSchema": { "type": "object" },
+        "responseModalities": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["TEXT", "IMAGE", "AUDIO"] }
+        },
+        "candidateCount": { "type": "integer", "minimum": 1 },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 },
+        "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+        "topP": { "type": "number", "minimum": 0, "maximum": 1 },
+        "topK": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer" },
+        "presencePenalty": { "type": "number" },
+        "frequencyPenalty": { "type": "number" },
+        "thinkingConfig": {
+          "type": "object",
+          "properties": {
+            "includeThoughts": { "type": "boolean" },
+            "thinkingBudget": { "type": "integer", "minimum": 0 },
+            "thinkingLevel": { "type": "string", "enum": ["MINIMAL", "LOW", "MEDIUM", "HIGH"] }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

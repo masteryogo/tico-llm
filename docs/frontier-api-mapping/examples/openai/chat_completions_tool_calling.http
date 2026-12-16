@@ -1,0 +1,54 @@
+### OpenAI Chat Completions — Tool Calling + Structured Output + Streaming Usage
+### Protocolo: OpenAI /v1/chat/completions (OpenAPI 3.1 spec 2.3.0)
+### Credencial: sintetica (substituir OPENAI_API_KEY em testes reais)
+
+POST https://api.openai.com/v1/chat/completions HTTP/1.1
+Host: api.openai.com
+Authorization: Bearer sk-test-placeholder-openai
+Content-Type: application/json
+
+{
+  "model": "gpt-4.1",
+  "messages": [
+    {
+      "role": "developer",
+      "content": "Voce e um assistente tecnico. Use a ferramenta get_weather quando precisar de clima."
+    },
+    {
+      "role": "user",
+      "content": "Qual o clima agora em Sao Paulo?"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "Consulta temperatura atual de uma cidade.",
+        "strict": true,
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": { "type": "string" },
+            "unit": { "type": "string", "enum": ["celsius", "fahrenheit"] }
+          },
+          "required": ["city", "unit"],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": true,
+  "max_completion_tokens": 512,
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}
+
+### cURL equivalente:
+# curl -sS https://api.openai.com/v1/chat/completions \
+#   -H "Authorization: Bearer $OPENAI_API_KEY" \
+#   -H "Content-Type: application/json" \
+#   -d @chat_completions_tool_calling.json

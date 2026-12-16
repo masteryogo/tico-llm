@@ -1,0 +1,17 @@
+{
+  "laboratory": "qwen",
+  "nature": "official",
+  "retrieved_at": "2026-12-15",
+  "source_repository": "https://github.com/dashscope/dashscope-sdk-python",
+  "commit_sha": "4380f0cee000824fd1ac83af47d53ad02cab2e31",
+  "sdk_version": "v2.1.6",
+  "license": "Apache-2.0",
+  "notes": "Alibaba Cloud Model Studio (DashScope) nao publica um arquivo OpenAPI unificado publico; estes arquivos sao entidades e clientes oficiais do SDK DashScope v2.1.6.",
+  "files": [
+    { "path": "generation.py", "source_path": "dashscope/legacy_1x/aigc/generation.py", "modified": false },
+    { "path": "multimodal_conversation.py", "source_path": "dashscope/legacy_1x/aigc/multimodal_conversation.py", "modified": false },
+    { "path": "dashscope_response.py", "source_path": "dashscope/legacy_1x/api_entities/dashscope_response.py", "modified": false },
+    { "path": "env.py", "source_path": "dashscope/legacy_1x/common/env.py", "modified": false },
+    { "path": "LICENSE", "source_path": "LICENSE", "modified": false }
+  ]
+}
